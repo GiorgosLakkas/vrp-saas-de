@@ -1,0 +1,6 @@
+numpy>=1.26
+numba>=0.59
+highspy>=1.7
+fastapi>=0.110
+httpx>=0.27
+pytest>=8.0

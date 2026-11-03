@@ -96,3 +96,20 @@ Keep this separation strict:
   different units and must convert at the edge).
 - No commercial solver dependencies anywhere in `pyproject.toml` /
   `requirements.txt`.
+
+## Phase 1 / Phase 2 conventions
+
+- **Feasibility is always judged against the true `vehicle_capacity`.** The
+  Phase 1 infeasible phase relaxes capacity via `state.capacity_relaxation_gamma`,
+  which shapes the *penalized objective only*. Use `state.is_feasible()` /
+  `state.true_capacity_excess()` for feasibility, never `total_capacity_excess`.
+- **Phase 2 (`mip_repair.py`) is anytime.** Default: greedy warm start +
+  50 ms HiGHS limit => feasibility available from t=0, full call < 100 ms.
+  Success is `MipRepairResult.capacity_feasible`, not `status == "optimal"`.
+  Without the warm start HiGHS needs ~160-340 ms on 60-node models.
+- Phase 2 restores *capacity* only, and cannot open new routes: if total
+  demand exceeds the capacity of the existing routes it reports residual excess.
+- Only `engine.py` runs Phase 2; it does so when Phase 1 exits its infeasible
+  phase, then calls `Phase1Oscillator.sync_after_external_change()`.
+- Phase 1 operators take an optional absolute `deadline` (`time.perf_counter()`)
+  so the engine's time budget holds; keep new operators deadline-aware.
