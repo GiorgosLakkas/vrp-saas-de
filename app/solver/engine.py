@@ -72,10 +72,30 @@ class EngineStats:
     repair_seconds: float = 0.0
     elapsed_seconds: float = 0.0
     best_cost: float = math.inf
+    initial_distance: float = math.inf
+    """Routing distance (m) of the constructed starting solution."""
+    initial_feasible: bool = False
+    penalty_weight: float = 0.0
+    """Capacity penalty actually used (see `auto_penalty_weight`)."""
     feasible: bool = False
     stopped_by: str = ""
     """"time_budget" or "max_iterations"."""
     last_repair: Optional[MipRepairResult] = None
+
+
+def auto_penalty_weight(distance_matrix: np.ndarray, demands: np.ndarray) -> float:
+    """Capacity penalty per unit of excess, scaled to the instance.
+
+    Uses max_distance / max_demand (the initial-penalty rule of HGS-style
+    solvers). A fixed weight is wrong on some scale: too weak and the
+    steepest-descent scan rationally trades capacity excess for distance and
+    the "feasible" phase drifts out of feasibility; the right value depends on
+    the distance unit (metres here) and demand unit."""
+    max_demand = float(np.max(demands)) if np.size(demands) else 0.0
+    max_dist = float(np.max(distance_matrix)) if np.size(distance_matrix) else 0.0
+    if max_demand <= 0.0 or max_dist <= 0.0:
+        return 100.0
+    return float(min(max(max_dist / max_demand, 1.0), 1.0e7))
 
 
 class SolverEngine:
@@ -93,9 +113,11 @@ class SolverEngine:
         latest_arrival: Optional[np.ndarray] = None,
         time_budget_seconds: Optional[float] = None,
         config: Optional[EngineConfig] = None,
-        penalty_weight: float = 100.0,
+        penalty_weight: Optional[float] = None,
         tw_penalty_weight: float = 50.0,
     ) -> None:
+        """`penalty_weight=None` (default) scales the capacity penalty to the
+        instance via `auto_penalty_weight`; pass a number to override."""
         self.config = config or EngineConfig()
         if time_budget_seconds is not None:
             self.config.time_budget_seconds = float(time_budget_seconds)
@@ -107,7 +129,11 @@ class SolverEngine:
         self._max_shift_duration = max_shift_duration
         self._earliest = earliest_arrival
         self._latest = latest_arrival
-        self._penalty_weight = penalty_weight
+        self._penalty_weight = (
+            float(penalty_weight)
+            if penalty_weight is not None
+            else auto_penalty_weight(np.asarray(distance_matrix), np.asarray(demands))
+        )
         self._tw_penalty_weight = tw_penalty_weight
 
         self.stats = EngineStats()
@@ -173,6 +199,9 @@ class SolverEngine:
 
         self.stats = EngineStats()
         state = self._build_state()
+        self.stats.initial_distance = state.routing_distance_cost
+        self.stats.initial_feasible = state.is_feasible()
+        self.stats.penalty_weight = self._penalty_weight
         osc = Phase1Oscillator(state, cfg.phase1)
 
         self.stats.stopped_by = "time_budget"
@@ -208,3 +237,28 @@ class SolverEngine:
         osc.state.capacity_relaxation_gamma = 1.0
         osc.state.evaluate()
         return osc.state
+
+
+def warmup_solver() -> None:
+    """Compile / load every numba kernel and initialise HiGHS on a tiny
+    instance. Call once at service start-up so the first request does not pay
+    JIT-cache loading (or, on a cold cache, compilation)."""
+    from app.solver.mip_repair import warmup as warmup_mip
+
+    rng = np.random.default_rng(0)
+    n = 8
+    d = rng.uniform(100, 900, (n + 1, n + 1))
+    np.fill_diagonal(d, 0.0)
+    demands = np.concatenate([[0.0], rng.integers(1, 6, n).astype(float)])
+    service = np.zeros(n + 1)
+    earliest = np.zeros(n + 1)
+    latest = np.full(n + 1, 1.0e6)
+    for use_tw in (False, True):  # same kernels, both time-window branches
+        engine = SolverEngine(
+            d, d / 10.0, demands, service, 10.0, 1.0e9,
+            earliest_arrival=earliest if use_tw else None,
+            latest_arrival=latest if use_tw else None,
+            config=EngineConfig(time_budget_seconds=1.0, max_iterations=30),
+        )
+        engine.solve()
+    warmup_mip()

@@ -530,31 +530,65 @@ def test_engine_end_to_end_runs_phase2_on_infeasible_phase_exit():
 
 
 def test_deadline_aborts_a_long_neighborhood_scan():
-    """A full scan costs ~0.2 s at N=60 (more at larger N). With a deadline it
-    must abort promptly instead of finishing the scan."""
+    """An expired deadline must short-circuit BEFORE any neighborhood scan.
+
+    (Originally this test timed a slow pure-Python scan against a 20 ms
+    deadline. The scan now runs in numba in well under a millisecond, so that
+    premise no longer exists; what remains true, and what the engine relies on,
+    is that a passed deadline means no scan is started at all.)"""
+    import random
+
+    from app.solver import local_search
+
     dist, dur, dem, svc = make_metric_data(80, seed=0)
     state = SolverState(dist, dur, dem, svc, CAP, 1.0e9, penalty_weight=50.0)
     state.build_initial_solution("savings")
-    # -inf promises make every candidate tabu: improving moves exist but all are
-    # rejected, so the scan has to walk the whole neighborhood.
+    free = new_promises_matrix(state.n)
+
+    # Sanity: an improving move exists, so a None below can only come from the deadline.
+    assert local_search_step(state, free, random.Random(0), state.total_cost) is not None
+
+    calls = []
+    real_scan = local_search.scan_best_move
+    original = local_search.scan_best_move
+
+    def counting_scan(*args, **kwargs):
+        calls.append(1)
+        return real_scan(*args, **kwargs)
+
+    local_search.scan_best_move = counting_scan
+    try:
+        expired = time.perf_counter() - 1.0
+        assert local_search_step(state, free, random.Random(0), state.total_cost, deadline=expired) is None
+        assert calls == [], "scan ran even though the deadline had already passed"
+
+        live = time.perf_counter() + 60.0
+        assert local_search_step(state, free, random.Random(0), state.total_cost, deadline=live) is not None
+        assert calls == [1]
+    finally:
+        local_search.scan_best_move = original
+
+
+def test_full_neighborhood_scan_stays_in_numba():
+    """Performance guard: a FULL scan (every move tabu, so the whole
+    neighborhood is walked) at N=200 must take well under 20 ms. It takes
+    ~0.3 ms in numba and took ~1.8 s as Python loops, so any reintroduced
+    per-candidate Python work fails this decisively."""
+    import random
+
+    dist, dur, dem, svc = make_metric_data(200, seed=0)
+    state = SolverState(dist, dur, dem, svc, CAP, 1.0e9, penalty_weight=50.0)
+    state.build_initial_solution("savings")
     blocked = new_promises_matrix(state.n)
     blocked.fill(-np.inf)
 
-    import random
-
-    t0 = time.perf_counter()
-    assert local_search_step(state, blocked, random.Random(0), state.total_cost) is None
-    full_scan = time.perf_counter() - t0
-
-    t0 = time.perf_counter()
-    result = local_search_step(
-        state, blocked, random.Random(0), state.total_cost, deadline=time.perf_counter() + 0.02
-    )
-    aborted = time.perf_counter() - t0
-
-    assert result is None
-    assert full_scan > 0.1, f"scan unexpectedly fast ({full_scan:.3f}s); test not meaningful"
-    assert aborted < 0.06, f"deadline ignored: {aborted:.3f}s vs full scan {full_scan:.3f}s"
+    assert local_search_step(state, blocked, random.Random(0), state.total_cost) is None  # warm-up + all tabu
+    timings = []
+    for _ in range(10):
+        t0 = time.perf_counter()
+        assert local_search_step(state, blocked, random.Random(0), state.total_cost) is None
+        timings.append(time.perf_counter() - t0)
+    assert min(timings) < 0.020, f"full scan took {min(timings) * 1000:.1f} ms at N=200"
 
 
 def test_engine_honors_time_budget():

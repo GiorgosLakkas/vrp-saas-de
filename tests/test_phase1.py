@@ -68,7 +68,9 @@ def make_commercial_params(n: int = N, seed: int = 7):
     return demands, service_times, capacity, max_shift_duration
 
 
-def build_state(n: int = N, seed: int = 7, method: str = "nearest_neighbor") -> SolverState:
+def build_state(
+    n: int = N, seed: int = 7, method: str = "nearest_neighbor", penalty_weight: float = 50.0
+) -> SolverState:
     distance, duration = make_synthetic_matrices(n, seed)
     demands, service_times, capacity, max_shift = make_commercial_params(n, seed)
     state = SolverState(
@@ -78,7 +80,7 @@ def build_state(n: int = N, seed: int = 7, method: str = "nearest_neighbor") -> 
         service_times,
         capacity,
         max_shift,
-        penalty_weight=50.0,
+        penalty_weight=penalty_weight,
         tw_penalty_weight=20.0,
     )
     state.build_initial_solution(method=method)
@@ -296,7 +298,11 @@ def test_promises_matrix_directly_blocks_a_crafted_reversal():
 
 
 def test_new_global_best_feasible_resets_promises_matrix():
-    state = build_state(seed=11, method="nearest_neighbor")
+    # Penalty must dominate the distance scale of this random non-metric matrix
+    # (one move can save ~800 m); with a weak penalty the steepest-descent scan
+    # rationally trades capacity excess for distance and never finds a
+    # feasible improvement, so the reset path would not be exercised.
+    state = build_state(seed=11, method="nearest_neighbor", penalty_weight=5_000.0)
     # Large stagnation threshold: keep the oscillator in the feasible
     # phase (gamma == 1.0) for the whole run so only the "new best" reset
     # path is exercised.

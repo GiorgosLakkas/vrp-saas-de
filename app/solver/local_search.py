@@ -3,21 +3,31 @@ Local search for the VRP solver (Phase 1).
 
 Owns:
 - The promises matrix (cost-based tabu memory over directed edges).
-- Local search operators: relocation, swap, and 2-opt, with delta-cost
-  evaluation accelerated by the numba-jitted route kernels in
-  app/solver/state.py.
+- Local search operators -- relocation, swap and 2-opt -- whose ENTIRE
+  neighborhood scans run inside `@njit(cache=True, nogil=True)` functions over
+  padded arrays (`routes_buf`, `route_lens`, `route_loads`, ...). Python only
+  packs the routes once per iteration, receives the single best move
+  `(op_type, r1, idx1, r2, idx2, delta_cost)`, and applies it once.
 - Phase 1 infeasible-space oscillation: a feasible <-> infeasible phase
   controller that relaxes vehicle capacity (gamma) to escape local optima,
   driven by a stagnation counter and a trajectory-slope check.
 
+Delta evaluation (no SolverState cloning, no Python route evaluation per
+candidate):
+- Distance: O(1) edge deltas. 2-opt uses forward/reverse prefix sums, because
+  with an asymmetric matrix every arc inside the reversed segment changes cost.
+- Capacity: O(1) change in the (gamma-relaxed) excess of the 1-2 touched routes.
+- Time windows: lateness accumulates down a route (a late arrival delays every
+  later stop), so it cannot be concatenated in O(1). The delta is exact but
+  computed in numba by re-propagating only the 1-2 touched routes, and only for
+  candidates that a lower bound (-tw_weight * current violation of the touched
+  routes) cannot already rule out. With no time windows this cost is zero.
+
 Rules (see CLAUDE.md):
-- No Euclidean/haversine distance -- read strictly from
-  `distance_matrix[i, j]` / `duration_matrix[i, j]` via the SolverState
-  helpers in app/solver/state.py.
-- Hot loops reuse the numba `@njit` kernels from state.py rather than
-  re-implementing plain-Python distance/duration summation.
-- This module must not call into app/solver/mip_repair.py directly;
-  orchestration between phases lives in app/solver/engine.py.
+- No Euclidean/haversine distance -- read strictly from `distance_matrix[i, j]`
+  / `duration_matrix[i, j]` (asymmetric: every delta is directional).
+- This module must not call into app/solver/mip_repair.py; orchestration
+  between phases lives in app/solver/engine.py.
 """
 
 from __future__ import annotations
@@ -25,17 +35,23 @@ from __future__ import annotations
 import math
 import random
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Iterable, Optional
 
 import numpy as np
+from numba import njit
 
-from app.solver.state import SolverState
+from app.solver.state import SolverState, _route_duration_and_tw_violation_njit
 
 Edge = tuple[int, int]
 Route = list[int]
 
 _EPS = 1e-9
+
+OP_NONE = 0
+OP_RELOCATE = 1
+OP_SWAP = 2
+OP_2OPT = 3
 
 
 # --------------------------------------------------------------------------
@@ -72,13 +88,6 @@ def is_tabu(promises_matrix: np.ndarray, formed_edges: Iterable[Edge], candidate
     return False
 
 
-# --------------------------------------------------------------------------
-# Promises matrix (candidate neighbor list), used to restrict the moves
-# the operators below consider to each customer's nearest neighbors. This
-# keeps neighborhood exploration tractable as N grows.
-# --------------------------------------------------------------------------
-
-
 def build_candidate_neighbors(distance_matrix: np.ndarray, k_neighbors: int) -> np.ndarray:
     """For each node, the indices of its `k_neighbors` nearest nodes by
     directed distance (outgoing edge cost), excluding itself."""
@@ -93,7 +102,414 @@ def build_candidate_neighbors(distance_matrix: np.ndarray, k_neighbors: int) -> 
 
 
 # --------------------------------------------------------------------------
-# Shared helpers for operators
+# Numba kernels
+# --------------------------------------------------------------------------
+
+
+@njit(cache=True, nogil=True)
+def _excess(load, cap):
+    if load > cap:
+        return load - cap
+    return 0.0
+
+
+@njit(cache=True, nogil=True)
+def _blocked(promises, a, b, cost, o1a, o1b, o2a, o2b, o3a, o3b, o4a, o4b):
+    """True if the newly formed directed edge (a, b) is tabu at `cost`.
+
+    An edge equal to one of the four `old` edges is not newly formed (it
+    existed before the move), so it is never blocked. This mirrors the set
+    difference `new_edges - old_edges` exactly, including the depot-edge
+    coincidences (e.g. two routes both starting at the depot)."""
+    if a == o1a and b == o1b:
+        return False
+    if a == o2a and b == o2b:
+        return False
+    if a == o3a and b == o3b:
+        return False
+    if a == o4a and b == o4b:
+        return False
+    threshold = promises[a, b]
+    if threshold == np.inf:
+        return False
+    return cost >= threshold - 1e-9
+
+
+@njit(cache=True, nogil=True)
+def _tw_violation(seq, n, dur, service, earliest, latest):
+    # Reuses the exact kernel SolverState.evaluate() uses, so the delta
+    # semantics can never drift from the real objective.
+    _, tw = _route_duration_and_tw_violation_njit(seq[:n], dur, service, earliest, latest, True)
+    return tw
+
+
+@njit(cache=True, nogil=True)
+def _copy_route(buf, r, length, out):
+    for k in range(length):
+        out[k] = buf[r, k]
+
+
+@njit(cache=True, nogil=True)
+def _copy_without(buf, r, length, skip, out):
+    n = 0
+    for k in range(length):
+        if k != skip:
+            out[n] = buf[r, k]
+            n += 1
+    return n
+
+
+@njit(cache=True, nogil=True)
+def _copy_with_insert(buf, r, length, after, node, out):
+    n = 0
+    for k in range(length):
+        out[n] = buf[r, k]
+        n += 1
+        if k == after:
+            out[n] = node
+            n += 1
+    return n
+
+
+@njit(cache=True, nogil=True)
+def _copy_relocated_intra(buf, r, length, skip, after, node, out):
+    n = 0
+    for k in range(length):
+        if k != skip:
+            out[n] = buf[r, k]
+            n += 1
+        if k == after:
+            out[n] = node
+            n += 1
+    return n
+
+
+@njit(cache=True, nogil=True)
+def _route_loads(buf, lens, demands):
+    loads = np.zeros(lens.shape[0], dtype=np.float64)
+    for r in range(lens.shape[0]):
+        total = 0.0
+        for k in range(1, lens[r] - 1):
+            total += demands[buf[r, k]]
+        loads[r] = total
+    return loads
+
+
+@njit(cache=True, nogil=True)
+def _route_tws(buf, lens, dur, service, earliest, latest, has_tw):
+    tws = np.zeros(lens.shape[0], dtype=np.float64)
+    if has_tw:
+        for r in range(lens.shape[0]):
+            tws[r] = _tw_violation(buf[r], lens[r], dur, service, earliest, latest)
+    return tws
+
+
+@njit(cache=True, nogil=True)
+def _scan_relocation(
+    buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
+    promises, cap, pw, tww, cur_cost, bound, tmp1, tmp2,
+):
+    """Best single-customer relocation (same or different route).
+
+    Returns (delta, r1, i, r2, j): move customer buf[r1, i] so it follows the
+    node at index j of route r2 (index in the ORIGINAL route; for r1 == r2 the
+    customer is removed first and j is never i-1 or i)."""
+    num_routes = lens.shape[0]
+    best = bound
+    b_r1 = -1
+    b_i = -1
+    b_r2 = -1
+    b_j = -1
+    for r1 in range(num_routes):
+        len1 = lens[r1]
+        load1 = loads[r1]
+        for i in range(1, len1 - 1):
+            c = buf[r1, i]
+            pred = buf[r1, i - 1]
+            succ = buf[r1, i + 1]
+            dc = demands[c]
+            d_pc = dist[pred, c]
+            d_cs = dist[c, succ]
+            bridge = dist[pred, succ] if len1 > 3 else 0.0
+            remove_delta = bridge - d_pc - d_cs
+            pen1_delta = pw * (_excess(load1 - dc, cap) - _excess(load1, cap))
+            for r2 in range(num_routes):
+                len2 = lens[r2]
+                if r2 != r1:
+                    load2 = loads[r2]
+                    cap_delta = pen1_delta + pw * (_excess(load2 + dc, cap) - _excess(load2, cap))
+                    for j in range(0, len2 - 1):
+                        u = buf[r2, j]
+                        v = buf[r2, j + 1]
+                        delta = remove_delta + dist[u, c] + dist[c, v] - dist[u, v] + cap_delta
+                        if has_tw:
+                            if delta - tww * (route_tw[r1] + route_tw[r2]) >= best:
+                                continue
+                            n1 = _copy_without(buf, r1, len1, i, tmp1)
+                            n2 = _copy_with_insert(buf, r2, len2, j, c, tmp2)
+                            tw_new = _tw_violation(tmp1, n1, dur, service, earliest, latest) + \
+                                _tw_violation(tmp2, n2, dur, service, earliest, latest)
+                            delta += tww * (tw_new - route_tw[r1] - route_tw[r2])
+                        if delta >= best:
+                            continue
+                        cand = cur_cost + delta
+                        if _blocked(promises, pred, succ, cand, pred, c, c, succ, u, v, -1, -1):
+                            continue
+                        if _blocked(promises, u, c, cand, pred, c, c, succ, u, v, -1, -1):
+                            continue
+                        if _blocked(promises, c, v, cand, pred, c, c, succ, u, v, -1, -1):
+                            continue
+                        best = delta
+                        b_r1 = r1
+                        b_i = i
+                        b_r2 = r2
+                        b_j = j
+                else:
+                    if len1 < 4:
+                        continue
+                    for j in range(0, len1 - 1):
+                        if j == i - 1 or j == i:
+                            continue
+                        u = buf[r1, j]
+                        v = buf[r1, j + 1]
+                        delta = remove_delta + dist[u, c] + dist[c, v] - dist[u, v]
+                        if has_tw:
+                            if delta - tww * route_tw[r1] >= best:
+                                continue
+                            n1 = _copy_relocated_intra(buf, r1, len1, i, j, c, tmp1)
+                            tw_new = _tw_violation(tmp1, n1, dur, service, earliest, latest)
+                            delta += tww * (tw_new - route_tw[r1])
+                        if delta >= best:
+                            continue
+                        cand = cur_cost + delta
+                        if _blocked(promises, pred, succ, cand, pred, c, c, succ, u, v, -1, -1):
+                            continue
+                        if _blocked(promises, u, c, cand, pred, c, c, succ, u, v, -1, -1):
+                            continue
+                        if _blocked(promises, c, v, cand, pred, c, c, succ, u, v, -1, -1):
+                            continue
+                        best = delta
+                        b_r1 = r1
+                        b_i = i
+                        b_r2 = r1
+                        b_j = j
+    return best, b_r1, b_i, b_r2, b_j
+
+
+@njit(cache=True, nogil=True)
+def _scan_swap(
+    buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
+    promises, cap, pw, tww, cur_cost, bound, tmp1, tmp2,
+):
+    """Best exchange of two customers (same or different routes).
+
+    Returns (delta, r1, p1, r2, p2)."""
+    num_routes = lens.shape[0]
+    best = bound
+    b_r1 = -1
+    b_p1 = -1
+    b_r2 = -1
+    b_p2 = -1
+    for r1 in range(num_routes):
+        len1 = lens[r1]
+        load1 = loads[r1]
+        for p1 in range(1, len1 - 1):
+            c1 = buf[r1, p1]
+            a1 = buf[r1, p1 - 1]
+            b1 = buf[r1, p1 + 1]
+            dc1 = demands[c1]
+            for r2 in range(r1, num_routes):
+                len2 = lens[r2]
+                load2 = loads[r2]
+                start = p1 + 1 if r2 == r1 else 1
+                for p2 in range(start, len2 - 1):
+                    c2 = buf[r2, p2]
+                    a2 = buf[r2, p2 - 1]
+                    b2 = buf[r2, p2 + 1]
+                    adjacent = (r1 == r2) and (p2 == p1 + 1)
+                    if adjacent:
+                        delta = dist[a1, c2] + dist[c2, c1] + dist[c1, b2] \
+                            - dist[a1, c1] - dist[c1, c2] - dist[c2, b2]
+                    else:
+                        delta = dist[a1, c2] + dist[c2, b1] + dist[a2, c1] + dist[c1, b2] \
+                            - dist[a1, c1] - dist[c1, b1] - dist[a2, c2] - dist[c2, b2]
+                    if r1 != r2:
+                        dc2 = demands[c2]
+                        delta += pw * (
+                            _excess(load1 - dc1 + dc2, cap) + _excess(load2 - dc2 + dc1, cap)
+                            - _excess(load1, cap) - _excess(load2, cap)
+                        )
+                    if has_tw:
+                        if r1 == r2:
+                            if delta - tww * route_tw[r1] >= best:
+                                continue
+                            _copy_route(buf, r1, len1, tmp1)
+                            tmp1[p1] = c2
+                            tmp1[p2] = c1
+                            tw_new = _tw_violation(tmp1, len1, dur, service, earliest, latest)
+                            delta += tww * (tw_new - route_tw[r1])
+                        else:
+                            if delta - tww * (route_tw[r1] + route_tw[r2]) >= best:
+                                continue
+                            _copy_route(buf, r1, len1, tmp1)
+                            tmp1[p1] = c2
+                            _copy_route(buf, r2, len2, tmp2)
+                            tmp2[p2] = c1
+                            tw_new = _tw_violation(tmp1, len1, dur, service, earliest, latest) + \
+                                _tw_violation(tmp2, len2, dur, service, earliest, latest)
+                            delta += tww * (tw_new - route_tw[r1] - route_tw[r2])
+                    if delta >= best:
+                        continue
+                    cand = cur_cost + delta
+                    if adjacent:
+                        if _blocked(promises, a1, c2, cand, a1, c1, c1, c2, c2, b2, -1, -1):
+                            continue
+                        if _blocked(promises, c2, c1, cand, a1, c1, c1, c2, c2, b2, -1, -1):
+                            continue
+                        if _blocked(promises, c1, b2, cand, a1, c1, c1, c2, c2, b2, -1, -1):
+                            continue
+                    else:
+                        if _blocked(promises, a1, c2, cand, a1, c1, c1, b1, a2, c2, c2, b2):
+                            continue
+                        if _blocked(promises, c2, b1, cand, a1, c1, c1, b1, a2, c2, c2, b2):
+                            continue
+                        if _blocked(promises, a2, c1, cand, a1, c1, c1, b1, a2, c2, c2, b2):
+                            continue
+                        if _blocked(promises, c1, b2, cand, a1, c1, c1, b1, a2, c2, c2, b2):
+                            continue
+                    best = delta
+                    b_r1 = r1
+                    b_p1 = p1
+                    b_r2 = r2
+                    b_p2 = p2
+    return best, b_r1, b_p1, b_r2, b_p2
+
+
+@njit(cache=True, nogil=True)
+def _scan_2opt(
+    buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
+    promises, cap, pw, tww, cur_cost, bound, tmp1, tmp2,
+):
+    """Best intra-route 2-opt: break edges (a, a+1) and (b, b+1), reverse the
+    segment a+1..b. Returns (delta, r, a, r, b).
+
+    Forward/reverse prefix sums give the exact cost of the reversed segment in
+    O(1) even though the matrix is asymmetric."""
+    num_routes = lens.shape[0]
+    max_len = buf.shape[1]
+    fwd = np.zeros(max_len + 1, dtype=np.float64)
+    bwd = np.zeros(max_len + 1, dtype=np.float64)
+    best = bound
+    b_r = -1
+    b_a = -1
+    b_b = -1
+    for r in range(num_routes):
+        length = lens[r]
+        if length < 5:
+            continue
+        for k in range(length - 1):
+            fwd[k + 1] = fwd[k] + dist[buf[r, k], buf[r, k + 1]]
+            bwd[k + 1] = bwd[k] + dist[buf[r, k + 1], buf[r, k]]
+        for a in range(0, length - 3):
+            ra = buf[r, a]
+            ra1 = buf[r, a + 1]
+            for b in range(a + 2, length - 1):
+                rb = buf[r, b]
+                rb1 = buf[r, b + 1]
+                delta = dist[ra, rb] + dist[ra1, rb1] + (bwd[b] - bwd[a + 1]) \
+                    - dist[ra, ra1] - dist[rb, rb1] - (fwd[b] - fwd[a + 1])
+                if has_tw:
+                    if delta - tww * route_tw[r] >= best:
+                        continue
+                    _copy_route(buf, r, length, tmp1)
+                    lo = a + 1
+                    hi = b
+                    while lo < hi:
+                        tmp = tmp1[lo]
+                        tmp1[lo] = tmp1[hi]
+                        tmp1[hi] = tmp
+                        lo += 1
+                        hi -= 1
+                    tw_new = _tw_violation(tmp1, length, dur, service, earliest, latest)
+                    delta += tww * (tw_new - route_tw[r])
+                if delta >= best:
+                    continue
+                cand = cur_cost + delta
+                if _blocked(promises, ra, rb, cand, ra, ra1, rb, rb1, -1, -1, -1, -1):
+                    continue
+                if _blocked(promises, ra1, rb1, cand, ra, ra1, rb, rb1, -1, -1, -1, -1):
+                    continue
+                reversed_blocked = False
+                for k in range(a + 1, b):
+                    if _blocked(promises, buf[r, k + 1], buf[r, k], cand, -1, -1, -1, -1, -1, -1, -1, -1):
+                        reversed_blocked = True
+                        break
+                if reversed_blocked:
+                    continue
+                best = delta
+                b_r = r
+                b_a = a
+                b_b = b
+    return best, b_r, b_a, b_r, b_b
+
+
+@njit(cache=True, nogil=True)
+def scan_best_move(
+    buf, lens, dist, dur, demands, service, earliest, latest, has_tw,
+    promises, cap, pw, tww, cur_cost, tmp1, tmp2,
+):
+    """Scan the whole relocation, swap and 2-opt neighborhoods and return the
+    single best strictly-improving, non-tabu move as
+    (op_type, r1, idx1, r2, idx2, delta_cost); op_type == OP_NONE if none."""
+    loads = _route_loads(buf, lens, demands)
+    route_tw = _route_tws(buf, lens, dur, service, earliest, latest, has_tw)
+    best = -1e-9
+    op = 0
+    o_r1 = -1
+    o_i1 = -1
+    o_r2 = -1
+    o_i2 = -1
+
+    d, r1, i1, r2, i2 = _scan_relocation(
+        buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
+        promises, cap, pw, tww, cur_cost, best, tmp1, tmp2)
+    if r1 >= 0:
+        best = d
+        op = 1
+        o_r1 = r1
+        o_i1 = i1
+        o_r2 = r2
+        o_i2 = i2
+
+    d, r1, i1, r2, i2 = _scan_swap(
+        buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
+        promises, cap, pw, tww, cur_cost, best, tmp1, tmp2)
+    if r1 >= 0:
+        best = d
+        op = 2
+        o_r1 = r1
+        o_i1 = i1
+        o_r2 = r2
+        o_i2 = i2
+
+    d, r1, i1, r2, i2 = _scan_2opt(
+        buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
+        promises, cap, pw, tww, cur_cost, best, tmp1, tmp2)
+    if r1 >= 0:
+        best = d
+        op = 3
+        o_r1 = r1
+        o_i1 = i1
+        o_r2 = r2
+        o_i2 = i2
+
+    if op == 0:
+        return 0, -1, -1, -1, -1, 0.0
+    return op, o_r1, o_i1, o_r2, o_i2, best
+
+
+# --------------------------------------------------------------------------
+# Python glue: pack routes once, scan in numba, apply the single best move
 # --------------------------------------------------------------------------
 
 
@@ -108,28 +524,7 @@ def _changed_edges(old_routes: list[Route], new_routes: list[Route]) -> tuple[se
         old_edges |= _edges_of(r)
     for r in new_routes:
         new_edges |= _edges_of(r)
-    broken = old_edges - new_edges
-    formed = new_edges - old_edges
-    return broken, formed
-
-
-class _Clock:
-    """Polls a wall-clock deadline every 64 candidate evaluations so a long
-    neighborhood scan can abort promptly (a full scan costs ~0.2 s at N=60
-    and ~1.8 s at N=200). `deadline` is an absolute time.perf_counter()
-    value; None disables the check."""
-
-    __slots__ = ("deadline", "count")
-
-    def __init__(self, deadline: Optional[float]) -> None:
-        self.deadline = deadline
-        self.count = 0
-
-    def expired(self) -> bool:
-        if self.deadline is None:
-            return False
-        self.count += 1
-        return (self.count & 63) == 0 and time.perf_counter() > self.deadline
+    return old_edges - new_edges, new_edges - old_edges
 
 
 @dataclass
@@ -138,229 +533,100 @@ class MoveResult:
     cost: float
     broken_edges: set[Edge]
     formed_edges: set[Edge]
+    op_type: int = OP_NONE
 
 
-# --------------------------------------------------------------------------
-# Operator 1: Relocation (single customer moved to a new position, same
-# route or a different route).
-# --------------------------------------------------------------------------
+def pack_routes(routes: list[Route]) -> tuple[np.ndarray, np.ndarray]:
+    """Padded (R, max_len) int64 buffer of routes (depot at both ends) and the
+    int64 vector of true route lengths."""
+    lens = np.fromiter((len(r) for r in routes), dtype=np.int64, count=len(routes))
+    buf = np.zeros((len(routes), int(lens.max())), dtype=np.int64)
+    for r, route in enumerate(routes):
+        buf[r, : len(route)] = route
+    return buf, lens
 
 
-def try_relocation_moves(
-    state: SolverState,
-    promises_matrix: np.ndarray,
-    rng: random.Random,
-    current_cost: float,
-    deadline: Optional[float] = None,
-) -> Optional[MoveResult]:
-    clock = _Clock(deadline)
-    routes = state.routes
-    num_routes = len(routes)
+def apply_move(
+    routes: list[Route], op: int, r1: int, i1: int, r2: int, i2: int, cost: float
+) -> MoveResult:
+    """Apply one move (as returned by `scan_best_move`) to a copy of `routes`."""
+    new_routes = routes[:]
+    if op == OP_RELOCATE:
+        old = routes[r1]
+        c = old[i1]
+        if r1 == r2:
+            new: Route = []
+            for k, node in enumerate(old):
+                if k != i1:
+                    new.append(node)
+                if k == i2:
+                    new.append(c)
+            old_region, new_region = [old], [new]
+            new_routes[r1] = new
+        else:
+            new1 = old[:i1] + old[i1 + 1 :]
+            target = routes[r2]
+            new2 = target[: i2 + 1] + [c] + target[i2 + 1 :]
+            old_region, new_region = [old, target], [new1, new2]
+            new_routes[r1], new_routes[r2] = new1, new2
+    elif op == OP_SWAP:
+        old1, old2 = routes[r1], routes[r2]
+        if r1 == r2:
+            new = old1[:]
+            new[i1], new[i2] = new[i2], new[i1]
+            old_region, new_region = [old1], [new]
+            new_routes[r1] = new
+        else:
+            new1, new2 = old1[:], old2[:]
+            new1[i1], new2[i2] = old2[i2], old1[i1]
+            old_region, new_region = [old1, old2], [new1, new2]
+            new_routes[r1], new_routes[r2] = new1, new2
+    elif op == OP_2OPT:
+        old = routes[r1]
+        new = old[: i1 + 1] + old[i1 + 1 : i2 + 1][::-1] + old[i2 + 1 :]
+        old_region, new_region = [old], [new]
+        new_routes[r1] = new
+    else:
+        raise ValueError(f"unknown op_type {op}")
 
-    route_order = list(range(num_routes))
-    rng.shuffle(route_order)
-
-    for r_from in route_order:
-        route_from = routes[r_from]
-        positions_from = list(range(1, len(route_from) - 1))
-        rng.shuffle(positions_from)
-
-        for pos_from in positions_from:
-            customer = route_from[pos_from]
-            new_route_from = route_from[:pos_from] + route_from[pos_from + 1 :]
-
-            target_order = list(range(num_routes))
-            rng.shuffle(target_order)
-
-            for r_to in target_order:
-                base_route_to = routes[r_to] if r_to != r_from else new_route_from
-                insertion_positions = list(range(0, len(base_route_to) - 1))
-                rng.shuffle(insertion_positions)
-
-                for pos_to in insertion_positions:
-                    if clock.expired():
-                        return None
-                    if r_to == r_from and pos_to == pos_from - 1:
-                        continue  # no-op: reinserted exactly where it was
-
-                    new_route_to = (
-                        base_route_to[: pos_to + 1] + [customer] + base_route_to[pos_to + 1 :]
-                    )
-
-                    if r_to == r_from:
-                        old_region = [route_from]
-                        new_region = [new_route_to]
-                        changed = {r_from: new_route_to}
-                    else:
-                        old_region = [route_from, routes[r_to]]
-                        new_region = [new_route_from, new_route_to]
-                        changed = {r_from: new_route_from, r_to: new_route_to}
-
-                    broken, formed = _changed_edges(old_region, new_region)
-                    old_cost = sum(state.penalized_route_cost(r) for r in old_region)
-                    new_cost = sum(state.penalized_route_cost(r) for r in new_region)
-                    candidate_cost = current_cost + (new_cost - old_cost)
-
-                    if candidate_cost >= current_cost - _EPS:
-                        continue
-                    if is_tabu(promises_matrix, formed, candidate_cost):
-                        continue
-
-                    new_routes = routes[:]
-                    for idx, r in changed.items():
-                        new_routes[idx] = r
-                    new_routes = [r for r in new_routes if len(r) > 2]
-                    return MoveResult(new_routes, candidate_cost, broken, formed)
-
-    return None
-
-
-# --------------------------------------------------------------------------
-# Operator 2: Swap (exchange the positions of two customers, same route or
-# different routes).
-# --------------------------------------------------------------------------
-
-
-def try_swap_moves(
-    state: SolverState,
-    promises_matrix: np.ndarray,
-    rng: random.Random,
-    current_cost: float,
-    deadline: Optional[float] = None,
-) -> Optional[MoveResult]:
-    clock = _Clock(deadline)
-    routes = state.routes
-    positions: list[tuple[int, int]] = [
-        (r, pos) for r, route in enumerate(routes) for pos in range(1, len(route) - 1)
-    ]
-    rng.shuffle(positions)
-
-    for i in range(len(positions)):
-        r1, p1 = positions[i]
-        rest = positions[i + 1 :]
-        rng.shuffle(rest)
-
-        for r2, p2 in rest:
-            if clock.expired():
-                return None
-            if r1 == r2 and p1 == p2:
-                continue
-
-            route1 = routes[r1]
-            route2 = routes[r2]
-            c1 = route1[p1]
-            c2 = route2[p2]
-
-            if r1 == r2:
-                new_route = route1[:]
-                new_route[p1], new_route[p2] = new_route[p2], new_route[p1]
-                old_region = [route1]
-                new_region = [new_route]
-                changed = {r1: new_route}
-            else:
-                new_route1 = route1[:]
-                new_route2 = route2[:]
-                new_route1[p1] = c2
-                new_route2[p2] = c1
-                old_region = [route1, route2]
-                new_region = [new_route1, new_route2]
-                changed = {r1: new_route1, r2: new_route2}
-
-            broken, formed = _changed_edges(old_region, new_region)
-            old_cost = sum(state.penalized_route_cost(r) for r in old_region)
-            new_cost = sum(state.penalized_route_cost(r) for r in new_region)
-            candidate_cost = current_cost + (new_cost - old_cost)
-
-            if candidate_cost >= current_cost - _EPS:
-                continue
-            if is_tabu(promises_matrix, formed, candidate_cost):
-                continue
-
-            new_routes = routes[:]
-            for idx, r in changed.items():
-                new_routes[idx] = r
-            return MoveResult(new_routes, candidate_cost, broken, formed)
-
-    return None
-
-
-# --------------------------------------------------------------------------
-# Operator 3: 2-opt (reverse a segment within a single route). Asymmetric
-# matrices mean the reversed segment's internal edges genuinely change
-# cost (not just the two boundary edges), so the candidate route is
-# re-evaluated via the numba route kernels rather than an O(1) shortcut.
-# --------------------------------------------------------------------------
-
-
-def try_2opt_moves(
-    state: SolverState,
-    promises_matrix: np.ndarray,
-    rng: random.Random,
-    current_cost: float,
-    deadline: Optional[float] = None,
-) -> Optional[MoveResult]:
-    clock = _Clock(deadline)
-    routes = state.routes
-    route_order = list(range(len(routes)))
-    rng.shuffle(route_order)
-
-    for r in route_order:
-        route = routes[r]
-        length = len(route)
-        if length < 5:  # need >= 2 customers between the two broken edges
-            continue
-
-        candidates = [
-            (a, b)
-            for a in range(0, length - 1)
-            for b in range(a + 2, length - 1)
-        ]
-        rng.shuffle(candidates)
-
-        for a, b in candidates:
-            if clock.expired():
-                return None
-            new_route = route[: a + 1] + route[a + 1 : b + 1][::-1] + route[b + 1 :]
-
-            broken, formed = _changed_edges([route], [new_route])
-            old_cost = state.penalized_route_cost(route)
-            new_cost = state.penalized_route_cost(new_route)
-            candidate_cost = current_cost + (new_cost - old_cost)
-
-            if candidate_cost >= current_cost - _EPS:
-                continue
-            if is_tabu(promises_matrix, formed, candidate_cost):
-                continue
-
-            new_routes = routes[:]
-            new_routes[r] = new_route
-            return MoveResult(new_routes, candidate_cost, broken, formed)
-
-    return None
-
-
-_OPERATORS = (try_relocation_moves, try_swap_moves, try_2opt_moves)
+    broken, formed = _changed_edges(old_region, new_region)
+    new_routes = [r for r in new_routes if len(r) > 2]  # drop emptied routes
+    return MoveResult(new_routes, cost, broken, formed, op)
 
 
 def local_search_step(
     state: SolverState,
     promises_matrix: np.ndarray,
-    rng: random.Random,
+    rng: Optional[random.Random],
     current_cost: float,
     deadline: Optional[float] = None,
 ) -> Optional[MoveResult]:
-    """Try the three operators, in randomized order, and return the first
-    accepted (improving, non-tabu) move found. If `deadline` (absolute
-    time.perf_counter()) passes mid-scan, returns None."""
-    operators = list(_OPERATORS)
-    rng.shuffle(operators)
-    for operator in operators:
-        result = operator(state, promises_matrix, rng, current_cost, deadline)
-        if result is not None:
-            return result
-        if deadline is not None and time.perf_counter() > deadline:
-            return None
-    return None
+    """Scan the three neighborhoods in numba and return the single best
+    strictly-improving, non-tabu move (applied to a copy of the routes), or
+    None if there is none.
+
+    `rng` is accepted for API compatibility; the scan is deterministic
+    (best-improvement). `deadline` (absolute time.perf_counter()) is checked
+    before scanning; one scan costs milliseconds even at hundreds of nodes."""
+    if deadline is not None and time.perf_counter() > deadline:
+        return None
+    routes = state.routes
+    if not routes:
+        return None
+
+    buf, lens = pack_routes(routes)
+    scratch = buf.shape[1] + 2
+    op, r1, i1, r2, i2, delta = scan_best_move(
+        buf, lens,
+        state.distance_matrix, state.duration_matrix, state.demands, state.service_times,
+        state.earliest_arrival, state.latest_arrival, state.has_time_windows,
+        promises_matrix, state.effective_capacity(), state.penalty_weight,
+        state.tw_penalty_weight, float(current_cost),
+        np.zeros(scratch, dtype=np.int64), np.zeros(scratch, dtype=np.int64),
+    )
+    if op == OP_NONE:
+        return None
+    return apply_move(routes, op, r1, i1, r2, i2, current_cost + delta)
 
 
 # --------------------------------------------------------------------------
@@ -531,7 +797,7 @@ class Phase1Oscillator:
 
     def step(self, deadline: Optional[float] = None) -> bool:
         """One local-search iteration. `deadline` is an optional absolute
-        time.perf_counter() value after which the neighborhood scan aborts."""
+        time.perf_counter() value; if already passed, no scan is made."""
         self.iteration += 1
         current_cost = self.state.total_cost
 

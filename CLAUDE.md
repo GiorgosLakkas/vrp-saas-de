@@ -113,3 +113,30 @@ Keep this separation strict:
   phase, then calls `Phase1Oscillator.sync_after_external_change()`.
 - Phase 1 operators take an optional absolute `deadline` (`time.perf_counter()`)
   so the engine's time budget holds; keep new operators deadline-aware.
+
+## Phase 1 scan, API and OSRM conventions
+
+- **Neighborhood scans live in numba.** `local_search.py` packs routes into a
+  padded `routes_buf`/`route_lens` once per iteration; `scan_best_move` (njit,
+  `cache=True, nogil=True`) sweeps relocation, swap and 2-opt and returns ONE
+  `(op_type, r1, idx1, r2, idx2, delta_cost)`; Python applies it once. Never add
+  per-candidate Python work, `SolverState` copies or Python route evaluation to
+  a scan (`test_full_neighborhood_scan_stays_in_numba` guards this).
+- Distance and capacity deltas are O(1). Time-window deltas are exact but
+  O(route length) in numba, only for candidates a lower bound cannot rule out.
+- **Any change to a scan delta must keep `tests/test_local_search_numba.py`
+  green**: it compares the scan against an independent brute force.
+- The scan is best-improvement and deterministic. It will walk into infeasible
+  space if the capacity penalty is weak, so `SolverEngine` auto-scales it
+  (`auto_penalty_weight` = max_distance / max_demand) unless overridden.
+- **First run compiles numba kernels (~5 s) and caches them on disk**; later
+  runs load them in ~0.3 s. The API calls `warmup_solver()` in its lifespan so
+  requests never pay either cost.
+- **OSRM:** only `app/services/osrm.py` talks to OSRM. Coordinates are
+  `(lon, lat)`; index 0 is the depot. If OSRM is down or unconfigured
+  (`OSRM_BASE_URL` empty) a deterministic Haversine x 1.35 @ 35 km/h estimate
+  is used and the API response carries a warning saying so.
+- **API layer** (`app/api/routes.py`) only maps schemas <-> solver. Mixed fleets
+  are planned for the smallest vehicle capacity; more routes than vehicles means
+  `feasible=false` with `UNASSIGNED` routes; `max_shift_seconds` is checked and
+  reported but not optimized. `time_limit_seconds` bounds the whole request.

@@ -1,30 +1,287 @@
 """
 FastAPI routes for the VRP optimization API.
 
-Owns:
-- `POST /api/v1/optimize`: accepts depot/customer/vehicle definitions,
-  obtains the distance/duration matrices via app/services/osrm.py, runs
-  app/solver/engine.py, and serializes the resulting routes back to the
-  caller.
+`POST /api/v1/optimize` accepts a depot, vehicles and orders, obtains the
+asymmetric distance/duration matrices via app/services/osrm.py, runs
+app/solver/engine.py, and serializes the routes back to the caller.
 
-Rules (see CLAUDE.md):
-- This layer only maps request/response schemas to/from solver state; no
-  solver internals (local search, MIP repair) or distance computation
-  belong here.
+This layer only maps request/response schemas to and from solver state; no
+solver internals and no distance computation belong here (CLAUDE.md).
+
+Mapping notes (the solver has one capacity and one shift limit):
+- Heterogeneous fleet: the solver uses the MINIMUM vehicle capacity, so every
+  route fits any vehicle. Routes are then matched largest-load to
+  largest-capacity vehicle. Conservative, always feasible, and flagged in
+  `warnings` when capacities differ.
+- If the solver builds more routes than there are vehicles, the response is
+  `feasible=false` and the extra routes are labelled "UNASSIGNED".
+- `max_shift_seconds` (minimum across vehicles that set one) is CHECKED and
+  reported, but the penalized objective does not optimize it (it is not part
+  of the cost formula); an over-long route makes the result infeasible.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+import asyncio
+import math
+import os
+import time
+from typing import Awaitable, Callable, Literal, Optional
 
-# from pydantic import BaseModel
-# from app.services.osrm import OSRMClient
-# from app.solver.engine import SolverEngine
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, model_validator
 
-router = APIRouter(prefix="/api/v1")
+from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex
+from app.solver.engine import EngineConfig, SolverEngine
+from app.solver.local_search import Phase1Config
+from app.solver.mip_repair import MipRepairConfig
+
+router = APIRouter(prefix="/api/v1", tags=["optimization"])
+
+MAX_ORDERS = 1000
+NO_SHIFT_LIMIT_SECONDS = 1.0e12
+UNASSIGNED = "UNASSIGNED"
+
+MatrixProvider = Callable[[list[tuple[float, float]], str], Awaitable[MatrixResult]]
 
 
-@router.post("/optimize")
-async def optimize():
-    """Accept a VRP optimization request and return optimized routes."""
-    raise NotImplementedError
+# --------------------------------------------------------------------------
+# Schemas
+# --------------------------------------------------------------------------
+
+
+class Depot(BaseModel):
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
+    address: Optional[str] = None
+
+
+class Vehicle(BaseModel):
+    id: str = Field(min_length=1)
+    capacity: float = Field(gt=0.0)
+    max_shift_seconds: Optional[float] = Field(default=None, gt=0.0)
+
+
+class Order(BaseModel):
+    id: str = Field(min_length=1)
+    lat: float = Field(ge=-90.0, le=90.0)
+    lon: float = Field(ge=-180.0, le=180.0)
+    demand: float = Field(ge=0.0)
+    service_seconds: float = Field(default=0.0, ge=0.0)
+    earliest_seconds: Optional[float] = Field(default=None, ge=0.0)
+    latest_seconds: Optional[float] = Field(default=None, ge=0.0)
+
+    @model_validator(mode="after")
+    def _window_is_ordered(self) -> "Order":
+        if (
+            self.earliest_seconds is not None
+            and self.latest_seconds is not None
+            and self.earliest_seconds > self.latest_seconds
+        ):
+            raise ValueError(f"order {self.id!r}: earliest_seconds must not exceed latest_seconds")
+        return self
+
+
+class SolverConfigIn(BaseModel):
+    max_iterations: int = Field(default=1500, ge=1, le=1_000_000)
+    time_limit_seconds: float = Field(default=5.0, gt=0.0, le=60.0)
+    """Budget for the WHOLE request (matrix fetch + solve)."""
+    a_param: Literal[1, 2] = 2
+    """Phase 2 micro-surgery: max customers moved out of / into a route per round."""
+
+
+class OptimizationRequest(BaseModel):
+    depot: Depot
+    vehicles: list[Vehicle] = Field(min_length=1)
+    orders: list[Order] = Field(min_length=1, max_length=MAX_ORDERS)
+    solver_config: SolverConfigIn = Field(default_factory=SolverConfigIn)
+
+    @model_validator(mode="after")
+    def _semantic_checks(self) -> "OptimizationRequest":
+        for label, items in (("vehicle", self.vehicles), ("order", self.orders)):
+            ids = [item.id for item in items]
+            if len(set(ids)) != len(ids):
+                raise ValueError(f"duplicate {label} ids")
+        biggest = max(v.capacity for v in self.vehicles)
+        too_big = [o.id for o in self.orders if o.demand > biggest]
+        if too_big:
+            raise ValueError(
+                f"order(s) {too_big[:5]} exceed the largest vehicle capacity ({biggest}) "
+                "and can never be served"
+            )
+        return self
+
+
+class RouteOut(BaseModel):
+    vehicle_id: str
+    stop_ids: list[str]
+    total_load: float
+    total_distance_km: float
+    total_duration_seconds: float
+    """Driving time + customer service time (waiting excluded)."""
+
+
+class OptimizationResponse(BaseModel):
+    feasible: bool
+    initial_distance_km: float
+    optimized_distance_km: float
+    savings_percent: float
+    solve_time_ms: float
+    routes: list[RouteOut]
+    warnings: list[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------
+# Dependencies (overridable in tests / deployments)
+# --------------------------------------------------------------------------
+
+
+def get_osrm_base_url() -> str:
+    """OSRM server URL from $OSRM_BASE_URL; empty means offline (Haversine fallback)."""
+    return os.environ.get("OSRM_BASE_URL", "")
+
+
+def get_matrix_provider() -> MatrixProvider:
+    return fetch_osrm_matrices_ex
+
+
+# --------------------------------------------------------------------------
+# Endpoint
+# --------------------------------------------------------------------------
+
+
+@router.post("/optimize", response_model=OptimizationResponse)
+async def optimize(
+    request: OptimizationRequest,
+    osrm_base_url: str = Depends(get_osrm_base_url),
+    matrix_provider: MatrixProvider = Depends(get_matrix_provider),
+) -> OptimizationResponse:
+    t_request = time.perf_counter()
+    cfg = request.solver_config
+    orders = request.orders
+    n = len(orders)
+    warnings: list[str] = []
+
+    # -- matrices: index 0 = depot, 1..N = orders, in request order -----------
+    coordinates = [(request.depot.lon, request.depot.lat)] + [(o.lon, o.lat) for o in orders]
+    matrices = await matrix_provider(coordinates, osrm_base_url)
+    duration, distance = matrices.duration_matrix, matrices.distance_matrix
+    if duration.shape != (n + 1, n + 1) or distance.shape != (n + 1, n + 1):
+        raise HTTPException(status_code=502, detail="matrix provider returned wrong-sized matrices")
+    if matrices.source == "fallback":
+        warnings.append(
+            f"Road distances are estimates (Haversine x 1.35 at 35 km/h): {matrices.note}"
+        )
+    elif matrices.note:
+        warnings.append(matrices.note)
+
+    # -- solver inputs -------------------------------------------------------
+    demands = np.zeros(n + 1)
+    service = np.zeros(n + 1)
+    demands[1:] = [o.demand for o in orders]
+    service[1:] = [o.service_seconds for o in orders]
+
+    earliest = latest = None
+    if any(o.earliest_seconds is not None or o.latest_seconds is not None for o in orders):
+        earliest = np.zeros(n + 1)
+        latest = np.full(n + 1, np.inf)
+        for k, o in enumerate(orders, start=1):
+            if o.earliest_seconds is not None:
+                earliest[k] = o.earliest_seconds
+            if o.latest_seconds is not None:
+                latest[k] = o.latest_seconds
+
+    capacities = [v.capacity for v in request.vehicles]
+    capacity = min(capacities)
+    if len(set(capacities)) > 1:
+        warnings.append(
+            f"Mixed vehicle capacities: all routes are planned for the smallest ({capacity:g}) "
+            "so any route fits any vehicle."
+        )
+    shifts = [v.max_shift_seconds for v in request.vehicles if v.max_shift_seconds is not None]
+    max_shift = min(shifts) if shifts else NO_SHIFT_LIMIT_SECONDS
+
+    # -- solve (CPU-bound: keep it off the event loop) ---------------------
+    remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
+    engine = SolverEngine(
+        distance,
+        duration,
+        demands,
+        service,
+        capacity,
+        max_shift,
+        earliest_arrival=earliest,
+        latest_arrival=latest,
+        config=EngineConfig(
+            time_budget_seconds=max(0.1, remaining),
+            max_iterations=cfg.max_iterations,
+            phase1=Phase1Config(seed=0),  # reproducible diversification
+            mip=MipRepairConfig(a_param=cfg.a_param, time_limit_seconds=0.25),
+        ),
+    )
+    t_solve = time.perf_counter()
+    state = await asyncio.to_thread(engine.solve)
+    solve_ms = (time.perf_counter() - t_solve) * 1000.0
+
+    # -- map solver routes back to vehicles / order ids ----------------------
+    route_loads = [state.route_load(r) for r in state.routes]
+    by_load = sorted(range(len(state.routes)), key=lambda i: -route_loads[i])
+    vehicles_by_capacity = sorted(request.vehicles, key=lambda v: -v.capacity)
+
+    assigned: list[tuple[str, int]] = []
+    for rank, route_idx in enumerate(by_load):
+        vid = vehicles_by_capacity[rank].id if rank < len(vehicles_by_capacity) else UNASSIGNED
+        assigned.append((vid, route_idx))
+    order_of_vehicle = {v.id: i for i, v in enumerate(request.vehicles)}
+    assigned.sort(key=lambda t: (order_of_vehicle.get(t[0], len(order_of_vehicle)), t[1]))
+
+    routes_out: list[RouteOut] = []
+    for vid, route_idx in assigned:
+        route = state.routes[route_idx]
+        route_duration, _ = state.route_duration_and_tw_violation(route)
+        routes_out.append(
+            RouteOut(
+                vehicle_id=vid,
+                stop_ids=[orders[c - 1].id for c in route[1:-1]],
+                total_load=route_loads[route_idx],
+                total_distance_km=state.route_distance(route) / 1000.0,
+                total_duration_seconds=route_duration,
+            )
+        )
+
+    # -- feasibility, honestly reported -----------------------------------
+    feasible = state.is_feasible()
+    if len(state.routes) > len(request.vehicles):
+        feasible = False
+        warnings.append(
+            f"The plan needs {len(state.routes)} routes but only {len(request.vehicles)} "
+            f"vehicle(s) were provided; extra routes are marked {UNASSIGNED}."
+        )
+    if state.true_capacity_excess() > 1e-6:
+        warnings.append(f"Capacity exceeded by {state.true_capacity_excess():g} unit(s) in total.")
+    if state.total_time_window_violation > 1e-6:
+        warnings.append(
+            f"Time windows violated by {state.total_time_window_violation:.0f} s in total."
+        )
+    if state.total_duration_excess > 1e-6:
+        warnings.append(
+            f"Shift limit exceeded by {state.total_duration_excess:.0f} s in total "
+            "(shift length is checked but not optimized)."
+        )
+
+    initial_km = engine.stats.initial_distance / 1000.0
+    optimized_km = state.routing_distance_cost / 1000.0
+    savings = 100.0 * (initial_km - optimized_km) / initial_km if initial_km > 0 else 0.0
+    if not math.isfinite(savings):
+        savings = 0.0
+
+    return OptimizationResponse(
+        feasible=feasible,
+        initial_distance_km=initial_km,
+        optimized_distance_km=optimized_km,
+        savings_percent=savings,
+        solve_time_ms=solve_ms,
+        routes=routes_out,
+        warnings=warnings,
+    )
