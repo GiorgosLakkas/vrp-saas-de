@@ -8,16 +8,23 @@ app/solver/engine.py, and serializes the routes back to the caller.
 This layer only maps request/response schemas to and from solver state; no
 solver internals and no distance computation belong here (CLAUDE.md).
 
-Mapping notes (the solver has one capacity and one shift limit):
-- Heterogeneous fleet: the solver uses the MINIMUM vehicle capacity, so every
-  route fits any vehicle. Routes are then matched largest-load to
-  largest-capacity vehicle. Conservative, always feasible, and flagged in
-  `warnings` when capacities differ.
-- If the solver builds more routes than there are vehicles, the response is
-  `feasible=false` and the extra routes are labelled "UNASSIGNED".
-- `max_shift_seconds` (minimum across vehicles that set one) is CHECKED and
-  reported, but the penalized objective does not optimize it (it is not part
-  of the cost formula); an over-long route makes the result infeasible.
+Fleet mapping:
+- If total demand fits the fleet's total capacity the plan is FIXED-FLEET: at
+  most one route per vehicle, each planned against its own vehicle's real
+  capacity (larger vehicles take heavier routes). No route is ever UNASSIGNED.
+  If the orders cannot actually be packed, `feasible=false` with a capacity
+  warning.
+- If total demand EXCEEDS total fleet capacity no fixed-fleet plan exists. The
+  solver then plans freely for the smallest vehicle capacity (so every route fits
+  any van), routes are matched largest-load to largest-capacity vehicle, and the
+  extras are labelled "UNASSIGNED" with `feasible=false`.
+- One shift limit applies to every route: the shortest `max_shift_seconds` among
+  the vehicles that set one (a warning says so when they differ).
+
+Shift length = driving + service + idle waiting (+ the ArbZG break when
+`solver_config.enforce_arbzg_breaks`), and it is OPTIMIZED: exceeding the limit is
+penalized in the objective, not merely reported. The vehicle leaves the depot at
+t=0, so time windows are measured from shift start.
 """
 
 from __future__ import annotations
@@ -89,6 +96,10 @@ class SolverConfigIn(BaseModel):
     """Budget for the WHOLE request (matrix fetch + solve)."""
     a_param: Literal[1, 2] = 2
     """Phase 2 micro-surgery: max customers moved out of / into a route per round."""
+    enforce_arbzg_breaks: bool = False
+    """German Working Hours Act: add a 30 min break to routes with more than 6 h
+    of work (driving + service + waiting) and 45 min in total above 9 h. The break
+    lengthens the shift; it does not delay individual stop arrival times."""
 
 
 class OptimizationRequest(BaseModel):
@@ -119,7 +130,8 @@ class RouteOut(BaseModel):
     total_load: float
     total_distance_km: float
     total_duration_seconds: float
-    """Driving time + customer service time (waiting excluded)."""
+    """Shift length: driving + service + idle waiting, plus the ArbZG break when
+    `enforce_arbzg_breaks` is on."""
 
 
 class OptimizationResponse(BaseModel):
@@ -193,14 +205,29 @@ async def optimize(
                 latest[k] = o.latest_seconds
 
     capacities = [v.capacity for v in request.vehicles]
-    capacity = min(capacities)
-    if len(set(capacities)) > 1:
+    total_capacity = sum(capacities)
+    total_demand = float(sum(o.demand for o in orders))
+    fixed_fleet = total_demand <= total_capacity + 1e-9
+    vehicles_by_capacity = sorted(request.vehicles, key=lambda v: -v.capacity)  # stable
+    if fixed_fleet:
+        capacity = max(capacities)
+        route_capacities = [v.capacity for v in vehicles_by_capacity]
+    else:
+        capacity = min(capacities)  # every route must fit any van
+        route_capacities = None
         warnings.append(
-            f"Mixed vehicle capacities: all routes are planned for the smallest ({capacity:g}) "
-            "so any route fits any vehicle."
+            f"Total demand ({total_demand:g}) exceeds total fleet capacity ({total_capacity:g}); "
+            f"planning for the smallest vehicle ({capacity:g}) and marking surplus routes "
+            f"{UNASSIGNED}."
         )
+
     shifts = [v.max_shift_seconds for v in request.vehicles if v.max_shift_seconds is not None]
     max_shift = min(shifts) if shifts else NO_SHIFT_LIMIT_SECONDS
+    if shifts and (len(shifts) != len(request.vehicles) or len(set(shifts)) > 1):
+        warnings.append(
+            f"Vehicles have different shift limits; every route is planned for the shortest "
+            f"({max_shift:g} s)."
+        )
 
     # -- solve (CPU-bound: keep it off the event loop) ---------------------
     remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
@@ -213,11 +240,13 @@ async def optimize(
         max_shift,
         earliest_arrival=earliest,
         latest_arrival=latest,
+        route_capacities=route_capacities,
         config=EngineConfig(
             time_budget_seconds=max(0.1, remaining),
             max_iterations=cfg.max_iterations,
             phase1=Phase1Config(seed=0),  # reproducible diversification
             mip=MipRepairConfig(a_param=cfg.a_param, time_limit_seconds=0.25),
+            enforce_arbzg_breaks=cfg.enforce_arbzg_breaks,
         ),
     )
     t_solve = time.perf_counter()
@@ -226,40 +255,50 @@ async def optimize(
 
     # -- map solver routes back to vehicles / order ids ----------------------
     route_loads = [state.route_load(r) for r in state.routes]
-    by_load = sorted(range(len(state.routes)), key=lambda i: -route_loads[i])
-    vehicles_by_capacity = sorted(request.vehicles, key=lambda v: -v.capacity)
+    active = [i for i, r in enumerate(state.routes) if len(r) > 2]
 
     assigned: list[tuple[str, int]] = []
-    for rank, route_idx in enumerate(by_load):
-        vid = vehicles_by_capacity[rank].id if rank < len(vehicles_by_capacity) else UNASSIGNED
-        assigned.append((vid, route_idx))
+    if fixed_fleet:
+        # slot i of the fixed fleet IS vehicles_by_capacity[i]
+        assigned = [(vehicles_by_capacity[i].id, i) for i in active]
+    else:
+        by_load = sorted(active, key=lambda i: -route_loads[i])
+        for rank, route_idx in enumerate(by_load):
+            vid = vehicles_by_capacity[rank].id if rank < len(vehicles_by_capacity) else UNASSIGNED
+            assigned.append((vid, route_idx))
     order_of_vehicle = {v.id: i for i, v in enumerate(request.vehicles)}
     assigned.sort(key=lambda t: (order_of_vehicle.get(t[0], len(order_of_vehicle)), t[1]))
 
     routes_out: list[RouteOut] = []
     for vid, route_idx in assigned:
         route = state.routes[route_idx]
-        route_duration, _ = state.route_duration_and_tw_violation(route)
+        shift_seconds, _ = state.route_duration_and_tw_violation(route)
         routes_out.append(
             RouteOut(
                 vehicle_id=vid,
                 stop_ids=[orders[c - 1].id for c in route[1:-1]],
                 total_load=route_loads[route_idx],
                 total_distance_km=state.route_distance(route) / 1000.0,
-                total_duration_seconds=route_duration,
+                total_duration_seconds=shift_seconds,
             )
         )
 
     # -- feasibility, honestly reported -----------------------------------
     feasible = state.is_feasible()
-    if len(state.routes) > len(request.vehicles):
+    if len(active) > len(request.vehicles):
         feasible = False
         warnings.append(
-            f"The plan needs {len(state.routes)} routes but only {len(request.vehicles)} "
+            f"The plan needs {len(active)} routes but only {len(request.vehicles)} "
             f"vehicle(s) were provided; extra routes are marked {UNASSIGNED}."
         )
     if state.true_capacity_excess() > 1e-6:
-        warnings.append(f"Capacity exceeded by {state.true_capacity_excess():g} unit(s) in total.")
+        if fixed_fleet:
+            warnings.append(
+                f"The orders cannot be packed into the vehicles: capacity exceeded by "
+                f"{state.true_capacity_excess():g} unit(s) in total."
+            )
+        else:
+            warnings.append(f"Capacity exceeded by {state.true_capacity_excess():g} unit(s) in total.")
     if state.total_time_window_violation > 1e-6:
         warnings.append(
             f"Time windows violated by {state.total_time_window_violation:.0f} s in total."
@@ -267,7 +306,9 @@ async def optimize(
     if state.total_duration_excess > 1e-6:
         warnings.append(
             f"Shift limit exceeded by {state.total_duration_excess:.0f} s in total "
-            "(shift length is checked but not optimized)."
+            "(driving + service + waiting"
+            + (" + mandatory break" if cfg.enforce_arbzg_breaks else "")
+            + ")."
         )
 
     initial_km = engine.stats.initial_distance / 1000.0

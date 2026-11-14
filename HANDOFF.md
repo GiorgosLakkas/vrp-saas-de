@@ -1,0 +1,116 @@
+# HANDOFF: VRP SaaS engine, commercial-constraints round (COMPLETE)
+
+Read CLAUDE.md first: its architectural rules are binding (HiGHS/numba only, asymmetric
+matrices read from distance_matrix/duration_matrix, no Euclidean distance in the solver,
+module boundaries, only engine.py orchestrates Phase 1 <-> Phase 2).
+
+## Status
+- Previous round (delivered, 116 tests green): numba neighborhood scans, Phase 2 HiGHS repair,
+  OSRM client, FastAPI endpoint.
+- THIS round (now complete): shift duration + ArbZG breaks in the objective and scans,
+  shift/TW-safe Phase 2, fixed fleet with heterogeneous per-vehicle capacities, API changes,
+  new tests.
+- Full suite: **174 passed, 0 failed** (`python -m pytest tests/ -q`), run repeatedly with
+  no flakiness observed. Breakdown: test_phase1 (18), test_local_search_numba (21),
+  test_mip_repair (26), test_osrm (21), test_api (37), test_commercial_constraints (51).
+
+## The 3 previously-failing tests: resolved
+All three were **test bugs, not solver bugs** -- confirmed by directly inspecting
+`state.routes` / `total_time_window_violation` / `true_capacity_excess()` after each repair,
+not just by re-reading the assertions:
+
+1. `test_repair_uses_each_slots_real_capacity` -- test arithmetic bug, as suspected. Five
+   26-unit customers (130 total) in slot 1 can only move in 26-unit chunks: moving one leaves
+   4 units of excess on slot 1, moving two overloads slot 0 by 2 (52 units into a 50-unit gap).
+   `excess_after == 2.0` was genuinely the minimum achievable, not a bug. Fixed by sizing one
+   customer at exactly 30 units (matching slot 0's spare capacity) so a single move zeroes
+   both slots.
+2. `test_repair_steers_the_overload_to_the_route_with_shift_slack` -- over-strict assertion, as
+   suspected. The MIP's objective also rewards extra, fully-safe, distance-profitable moves
+   (documented as by-design below), so the move list is `[2, 2, 0]`, not `[2]`. Also,
+   `canonicalize_routes()` re-sorts by load after the repair, so B is not guaranteed to stay
+   at index 1. Fixed by asserting on route *content* (find the route containing customer 5,
+   assert it's untouched) instead of the exact move list or a fixed index.
+3. `test_repair_puts_a_customer_after_a_tight_window_not_before_it` -- turned out to be the
+   same mechanism as #2, not a new bug. The MIP additionally relocates customer 5 itself to
+   the front of the other route; its own arrival time is unaffected (dist[0,5] and dist[5,i]
+   were never cheapened, only dist[0,i] and dist[i,5] for i in 1..4 were), so this is a safe,
+   purely cost-driven reshuffle, not a window violation -- confirmed by printing
+   `state.total_time_window_violation` (0.0 in every observed run) and independently verifying
+   the safety filter is applied to customer 5's own candidate insertions the same as everyone
+   else's. Fixed by asserting the real invariant (customer 5 is first in whichever route holds
+   it, and the window violation is zero) instead of a fixed route index/position.
+
+All three fixes are in `tests/test_commercial_constraints.py`, each with a `DIAGNOSIS` / `NOTE`
+docstring paragraph explaining what was wrong and why.
+
+## Mutation testing of the new tests (tests/test_commercial_constraints.py)
+Done in a throwaway sandbox copy, one bug at a time, numba cache cleared between runs, each
+mutation reverted before the next:
+
+| # | Injected bug | Caught? |
+|---|---|---|
+| 1 | Disable the linearised duration guard in the HiGHS model (`guarded = False`) | **Yes** -- `test_duration_guard_stops_two_individually_safe_moves_adding_up` fails (the separate rollback safety-net fires, so `res.applied` is False, which the test checks) |
+| 2 | Disable the per-candidate unsafe-insertion filter in `precompute_cost_benefit` | **Yes** -- 2 tests fail (`test_unsafe_insertions_are_filtered_out_of_the_cost_benefit_table`, `test_repair_puts_a_customer_after_a_tight_window_not_before_it`) |
+| 3 | Drop idle waiting from `_route_duration_and_tw_violation_njit` | **Yes** -- 5 tests fail |
+| 4 | Ignore `enforce_arbzg_breaks` in `_shift_seconds` | **Yes** -- 11 tests fail |
+| 5 | Collapse `true_capacities()` to a single scalar | **Yes** -- 5 tests fail |
+| 6 | Make `canonicalize_routes()` a no-op | **Weak but real**: caught by exactly 1 test (`test_canonicalize_puts_the_heavy_route_on_the_big_van`), a direct, fully deterministic unit test of the method itself. The 5-seed mixed-fleet integration test does *not* catch it -- construction's own matchability rule happens to already produce the right big-load/big-van pairing for those seeds, with or without canonicalize running, so even after adding an explicit big-van/heavy-load ordering assertion to that integration test (kept, since it documents a real invariant), it still passes under this mutation. Honest conclusion: this is a correctness-adjacent optimization, not a hard constraint, and is already reliably (deterministically, not seed-dependent) guarded by the one direct unit test. I did not find an integration-level way to make it seed-independent, and did not want to hardcode a brittle seed search into the test. |
+
+## What changed in this round's cleanup pass
+- Fixed the 3 failing tests (see above), full suite green: 174/174.
+- Strengthened `test_mixed_fleet_routes_every_order_feasibly_across_the_four_vans` with a
+  heavy-load/big-van ordering assertion (doesn't change its pass/fail under mutation 6, but
+  documents the canonicalize contract at the integration level too).
+- Removed the unused `NO_SHIFT_LIMIT_S` import from `local_search.py` (as requested), and also
+  found and removed one more pre-existing unused import (`math` in `mip_repair.py`, via
+  `pyflakes`) while in the area. `pyflakes app/` is now clean.
+- Added `pydantic` to `requirements.txt` -- it's imported directly in `app/api/routes.py`
+  (`from pydantic import BaseModel, Field, model_validator`) but was only present
+  transitively via FastAPI; now pinned explicitly (`>=2.6`, matching the installed 2.14.3).
+- Updated `CLAUDE.md`: new "German ArbZG break rule" and "Fixed fleet & heterogeneous
+  capacities" subsections under Commercial Constraints; a new bulleted block under "Phase 1 /
+  Phase 2 conventions" documenting the three-layer duration/TW safety net (precompute filter,
+  linearised guard, rollback) and the by-design distance-profitable extra moves; rewrote the
+  stale "API layer" bullet (mixed fleets are no longer always planned for the smallest
+  vehicle); added the OSRM mock-only-tested caveat where OSRM is discussed; added `pydantic`
+  to the tech-stack line.
+
+## Measured numbers (this machine, this run -- not estimates)
+- Full suite, cold (fresh numba cache, `__pycache__` removed first): **15.05s** (`174 passed`,
+  pytest-reported), ~15.7s wall including interpreter startup.
+- Full suite, warm (second run, same process-per-invocation overhead): **7.99s**
+  (pytest-reported), ~8.6s wall.
+- Per file, warm (separate `pytest <file>` invocations after the cache above was built):
+
+  | File | Tests | pytest-reported time |
+  |---|---|---|
+  | test_phase1.py | 18 | **0.47s** (goal: < 1 s -- met) |
+  | test_local_search_numba.py | 21 | 1.16s |
+  | test_mip_repair.py | 26 | 2.88s |
+  | test_osrm.py | 21 | 0.14s |
+  | test_api.py | 37 | 4.42s |
+  | test_commercial_constraints.py | 51 | 1.09s |
+
+  (Per-file wall time is higher than the pytest-reported number by ~0.3-0.7s of fixed
+  interpreter/import startup overhead per invocation; the pytest-reported numbers above are
+  the comparable ones across files and against the previous round's 0.45s figure.)
+- `test_commercial_constraints.py` run 3x in isolation to check for HiGHS-time-limit flakiness:
+  51 passed each time, 1.26-1.44s pytest-reported -- no flakiness observed in this many runs,
+  but a MIP with a wall-clock time limit is not deterministic in principle, so this is not a
+  proof of determinism, only an absence of observed flakiness so far.
+
+## Known limitations to keep stating honestly
+- Departure fixed at t=0: windows are relative to shift start, no optimal-departure shifting.
+- The ArbZG break lengthens the shift only; it does not delay stop arrival times / time windows.
+- One shift limit for all routes (min over vehicles).
+- Overflow case (demand > fleet capacity) keeps the old "plan for the smallest van, UNASSIGNED
+  extras" fallback rather than any partial heterogeneous packing.
+- Distance-profitable extra relocations in Phase 2 are by design (the objective rewards them);
+  this includes relocating a tightly-windowed customer itself when its own arrival time is
+  unaffected by which route it's attached to.
+- OSRM was only ever tested against a mocked `httpx` transport (`test_osrm.py`), never a live
+  OSRM server.
+- The canonicalize_routes() no-op mutation above is reliably caught by only one direct unit
+  test; it is not independently re-verified by randomized integration tests at the seeds
+  currently used.

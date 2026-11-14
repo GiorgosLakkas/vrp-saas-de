@@ -32,16 +32,22 @@ to *find* the near-optimal distance-improving rearrangement. Within a
 warm-start incumbent (feasible, few moves); proven optimality needs more
 time. Phase 1 local search recovers the remaining distance afterwards.
 
-Scope note: the MIP restores *capacity* feasibility, which is what the
-infeasible phase relaxes. Time windows and shift duration are not MIP
-constraints; they remain reflected in `state.evaluate()` / `is_feasible()`
-after the update, and `MipRepairResult` reports capacity separately.
+Fleet and safety (this module is capacity repair that must not make the
+shift or the time windows worse):
+- Capacity is each route's OWN vehicle-slot capacity (`state.true_capacities()`),
+  so mixed fleets are repaired against real van sizes; empty slots are legal
+  insertion targets in fixed-fleet mode.
+- Insertions that would push the target route past its shift limit (waiting and
+  the ArbZG break included) or add time-window violations are filtered out of
+  `precompute_cost_benefit`; the model adds a linearised duration guard so
+  several simultaneous moves cannot sneak past the limit together.
+- Whatever the MIP returns is re-checked exactly and rolled back if capacity did
+  not improve or the shift / time-window violation grew.
 """
 
 from __future__ import annotations
 
 import itertools
-import math
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -50,7 +56,13 @@ import highspy
 import numpy as np
 from numba import njit
 
-from app.solver.state import DEPOT, SolverState
+from app.solver.state import (
+    DEPOT,
+    NO_SHIFT_LIMIT_S,
+    SolverState,
+    _route_duration_and_tw_violation_njit,
+    _shift_seconds,
+)
 
 _TOL = 1e-6
 
@@ -132,6 +144,8 @@ class MipRepairResult:
     total_seconds: float = 0.0
     rounds: int = 1
     warm_started: bool = False
+    rollback_reason: Optional[str] = None
+    """Why an update was undone: "capacity", "shift" or "time_windows"."""
 
 
 # --------------------------------------------------------------------------
@@ -149,73 +163,151 @@ class CostBenefit:
     """savings[i] = S_i: distance saved by removing i and bridging its
     predecessor to its successor."""
     insertion_cost: np.ndarray
-    """insertion_cost[i, r] = C_{i,r}: minimum added distance of inserting
-    i into route r. +inf where r == route_of[i]."""
+    """insertion_cost[i, r] = C_{i,r}: minimum added distance of inserting i
+    into route r over the SAFE positions. +inf where r == route_of[i] and where
+    no position keeps route r within its shift limit and time windows."""
     insertion_pos: np.ndarray
     """insertion_pos[i, r] = pos_{i,r}: i goes after route r's node at this
-    index. -1 where r == route_of[i]."""
+    index. -1 where insertion_cost is +inf."""
+    removal_time: np.ndarray
+    """removal_time[i]: shift seconds saved by removing i from its route
+    (exact: includes waiting and the ArbZG break). Zero unless `exact`."""
+    insertion_time: np.ndarray
+    """insertion_time[i, r]: shift seconds added to route r by inserting i at
+    pos_{i,r}. Zero unless `exact`."""
+    route_shift: np.ndarray
+    """Current shift seconds of every route. Zero unless `exact`."""
+    guarded: bool
+    """True when a finite shift limit exists: the MIP then carries the
+    linearised duration guard rows (see `_build_model`)."""
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _cost_benefit_kernel(
-    flat: np.ndarray, offsets: np.ndarray, distance_matrix: np.ndarray, n_nodes: int
+    flat, offsets, dist, dur, service, earliest, latest, has_tw, max_shift, enforce,
+    exact, n_nodes,
 ):
     num_routes = offsets.shape[0] - 1
+    max_len = 0
+    for r in range(num_routes):
+        length = offsets[r + 1] - offsets[r]
+        if length > max_len:
+            max_len = length
+    tmp = np.zeros(max_len + 2, dtype=np.int64)
+
     route_of = np.full(n_nodes, -1, dtype=np.int64)
     savings = np.zeros(n_nodes, dtype=np.float64)
     insertion_cost = np.full((n_nodes, num_routes), np.inf, dtype=np.float64)
     insertion_pos = np.full((n_nodes, num_routes), -1, dtype=np.int64)
+    insertion_time = np.zeros((n_nodes, num_routes), dtype=np.float64)
+    removal_time = np.zeros(n_nodes, dtype=np.float64)
+    route_shift = np.zeros(num_routes, dtype=np.float64)
+    route_exc = np.zeros(num_routes, dtype=np.float64)
+    route_tw = np.zeros(num_routes, dtype=np.float64)
 
-    # S_i: bridge predecessor -> successor over customer i.
+    if exact:  # current shift / time-window state of every route
+        for r in range(num_routes):
+            start = offsets[r]
+            length = offsets[r + 1] - start
+            for k in range(length):
+                tmp[k] = flat[start + k]
+            w, t = _route_duration_and_tw_violation_njit(
+                tmp[:length], dur, service, earliest, latest, has_tw)
+            s = _shift_seconds(w, enforce)
+            route_shift[r] = s
+            route_tw[r] = t
+            if s > max_shift:
+                route_exc[r] = s - max_shift
+
+    # S_i: bridge predecessor -> successor over customer i (and, when exact, the
+    # shift seconds that removal saves).
     for r in range(num_routes):
         start = offsets[r]
         end = offsets[r + 1]
+        length = end - start
         for k in range(start + 1, end - 1):
             i = flat[k]
             pred = flat[k - 1]
             succ = flat[k + 1]
             route_of[i] = r
-            savings[i] = (
-                distance_matrix[pred, i]
-                + distance_matrix[i, succ]
-                - distance_matrix[pred, succ]
-            )
+            bridge = dist[pred, succ] if length > 3 else 0.0
+            savings[i] = dist[pred, i] + dist[i, succ] - bridge
+            if exact:
+                n = 0
+                for q in range(length):
+                    if q != k - start:
+                        tmp[n] = flat[start + q]
+                        n += 1
+                w, t = _route_duration_and_tw_violation_njit(
+                    tmp[:n], dur, service, earliest, latest, has_tw)
+                removal_time[i] = route_shift[r] - _shift_seconds(w, enforce)
 
-    # C_{i,r} / pos_{i,r}: cheapest edge (a, b) of route r to splice i into.
+    # C_{i,r} / pos_{i,r}: cheapest SAFE edge (a, b) of route r to splice i into.
+    # Safe = the target route's shift excess and time-window violation do not grow.
     for r in range(num_routes):
         start = offsets[r]
         end = offsets[r + 1]
+        length = end - start
         for i in range(1, n_nodes):
             if route_of[i] < 0 or route_of[i] == r:
                 continue
             best = np.inf
             best_pos = -1
+            best_time = 0.0
             for k in range(start, end - 1):
                 a = flat[k]
                 b = flat[k + 1]
-                cost = distance_matrix[a, i] + distance_matrix[i, b] - distance_matrix[a, b]
-                if cost < best:
-                    best = cost
-                    best_pos = k - start
+                d_ab = dist[a, b] if length > 2 else 0.0  # empty slot: no real edge
+                cost = dist[a, i] + dist[i, b] - d_ab
+                if cost >= best:
+                    continue
+                if exact:
+                    n = 0
+                    for q in range(length):
+                        tmp[n] = flat[start + q]
+                        n += 1
+                        if start + q == k:
+                            tmp[n] = i
+                            n += 1
+                    w, t = _route_duration_and_tw_violation_njit(
+                        tmp[:n], dur, service, earliest, latest, has_tw)
+                    s = _shift_seconds(w, enforce)
+                    ex = s - max_shift if s > max_shift else 0.0
+                    if ex > route_exc[r] + 1e-9 or t > route_tw[r] + 1e-9:
+                        continue
+                    best_time = s - route_shift[r]
+                best = cost
+                best_pos = k - start
             insertion_cost[i, r] = best
             insertion_pos[i, r] = best_pos
+            insertion_time[i, r] = best_time
 
-    return route_of, savings, insertion_cost, insertion_pos
+    return route_of, savings, insertion_cost, insertion_pos, removal_time, insertion_time, route_shift
 
 
 def precompute_cost_benefit(state: SolverState) -> CostBenefit:
-    """Compute S_i, C_{i,r} and pos_{i,r} for every customer / route."""
+    """Compute S_i, C_{i,r} and pos_{i,r} for every customer / route, with
+    unsafe insertions (that would push the target route past its shift limit or
+    add time-window violations) filtered out, plus the exact shift-time terms
+    the duration guard needs."""
     routes = state.routes
     flat = np.fromiter(itertools.chain.from_iterable(routes), dtype=np.int64)
     lengths = np.fromiter((len(r) for r in routes), dtype=np.int64, count=len(routes))
     offsets = np.zeros(len(routes) + 1, dtype=np.int64)
     np.cumsum(lengths, out=offsets[1:])
 
-    route_of, savings, ins_cost, ins_pos = _cost_benefit_kernel(
-        flat, offsets, state.distance_matrix, state.n + 1
+    guarded = state.max_shift_duration < NO_SHIFT_LIMIT_S
+    exact = bool(guarded or state.has_time_windows)
+    out = _cost_benefit_kernel(
+        flat, offsets, state.distance_matrix, state.duration_matrix, state.service_times,
+        state.earliest_arrival, state.latest_arrival, state.has_time_windows,
+        float(state.max_shift_duration), state.enforce_arbzg_breaks, exact, state.n + 1,
     )
+    route_of, savings, ins_cost, ins_pos, rem_time, ins_time, route_shift = out
     customers = flat[flat != DEPOT]
-    return CostBenefit(customers, route_of, savings, ins_cost, ins_pos)
+    return CostBenefit(
+        customers, route_of, savings, ins_cost, ins_pos, rem_time, ins_time, route_shift, guarded
+    )
 
 
 # --------------------------------------------------------------------------
@@ -235,7 +327,11 @@ class _Model:
     kof: np.ndarray
     """kof[customer id] = index k of that customer's x_k column."""
     ycol: np.ndarray
-    """ycol[k, r] = column of y_{cust[k], r}; -1 where r is its own route."""
+    """ycol[k, r] = column of y_{cust[k], r}; -1 where no such variable exists
+    (the customer's own route, or an insertion filtered out as unsafe)."""
+    guarded: bool = False
+    slack_start: int = -1
+    """First column of the duration-guard slack variables s_r (if guarded)."""
 
 
 def _build_model(
@@ -243,15 +339,28 @@ def _build_model(
 ) -> _Model:
     """Assemble the MIP.
 
-    Columns:  x_i (m, binary) | y_{i,r} (ny, binary) | e_r (R, continuous >= 0)
+    Columns:  x_i (m, binary) | y_{i,r} (ny, binary) | e_r (R, >= 0)
+              [| s_r (R, >= 0)  -- duration-guard slack, only when guarded]
     Rows:     consistency (m, ==0) | capacity (R) | removal limit (R)
-              | insertion limit (R)
+              | insertion limit (R) [| duration guard (R)]
 
-        min  sum C_{i,r} y_{i,r} - sum S_i x_i + P * max_cost_scale * sum e_r
+        min  sum C_{i,r} y_{i,r} - sum S_i x_i + P*max_cost_scale*sum e_r
+             [+ P*max_cost_scale*sum s_r]
         s.t. sum_{r != r(i)} y_{i,r} - x_i == 0                         (each i)
              -sum_{i in r} d_i x_i + sum_{j not in r} d_j y_{j,r} - e_r
-                                         <= Capacity - Load_r           (each r)
+                                         <= Capacity_r - Load_r         (each r)
              sum_{i in r} x_i <= a ;  sum_{j not in r} y_{j,r} <= a     (each r)
+             -sum_{i in r} t_i x_i + sum_{j not in r} T_{j,r} y_{j,r} - s_r
+                                         <= MaxShift - Shift_r          (each r)
+
+    Capacity_r is the capacity of route r's OWN vehicle slot. y_{i,r} exists only
+    where inserting i into r is safe (see `precompute_cost_benefit`). The guard
+    is the linearised "do not break shift duration" constraint: t_i is the shift
+    time freed by removing i, T_{j,r} the time added by inserting j at its best
+    safe position. It assumes the effects of up to `a` simultaneous moves add up
+    (the final state is re-checked exactly and rolled back if that fails). The
+    slack s_r keeps the model feasible when a route is already over its limit
+    and is priced like a unit of capacity excess, so it is a last resort.
     """
     routes = state.routes
     num_routes = len(routes)
@@ -259,10 +368,10 @@ def _build_model(
     m = cust.shape[0]
     rt = cb.route_of[cust]
     dem = state.demands[cust]
+    guarded = cb.guarded
 
-    # y_{i,r} exists only for r != r(i): a customer is never re-inserted
-    # into the route it was removed from.
-    other = np.arange(num_routes)[None, :] != rt[:, None]
+    # y_{i,r} exists only for r != r(i) and only for SAFE insertions.
+    other = (np.arange(num_routes)[None, :] != rt[:, None]) & np.isfinite(cb.insertion_cost[cust])
     yk, yr = np.nonzero(other)
     ny = yk.shape[0]
 
@@ -276,39 +385,44 @@ def _build_model(
     )
     e_cost = penalty_multiplier * max_cost_scale
 
-    ncol = m + ny + num_routes
-    nrow = m + 3 * num_routes
+    n_slack = num_routes if guarded else 0
+    ncol = m + ny + num_routes + n_slack
+    nrow = m + 3 * num_routes + n_slack
     x_cols = np.arange(m)
     y_cols = m + np.arange(ny)
     e_cols = m + ny + np.arange(num_routes)
+    s_cols = m + ny + num_routes + np.arange(n_slack)
+    g0 = m + 3 * num_routes  # first guard row
 
-    load = np.array(
-        [state.route_load(r) for r in routes], dtype=np.float64
-    )  # exact original loads
+    load = np.array([state.route_load(r) for r in routes], dtype=np.float64)
+    caps = state.true_capacities()
 
-    rows = np.concatenate(
-        [
-            x_cols,  # consistency: -x_i
-            yk,  # consistency: +y_{i,r}
-            m + rt,  # capacity: -d_i x_i
-            m + yr,  # capacity: +d_j y_{j,r}
-            m + np.arange(num_routes),  # capacity: -e_r
-            m + num_routes + rt,  # removal limit
-            m + 2 * num_routes + yr,  # insertion limit
-        ]
-    )
-    cols = np.concatenate([x_cols, y_cols, x_cols, y_cols, e_cols, x_cols, y_cols])
-    vals = np.concatenate(
-        [
-            -np.ones(m),
-            np.ones(ny),
-            -dem,
-            dem[yk],
-            -np.ones(num_routes),
-            np.ones(m),
-            np.ones(ny),
-        ]
-    )
+    rows_parts = [
+        x_cols,  # consistency: -x_i
+        yk,  # consistency: +y_{i,r}
+        m + rt,  # capacity: -d_i x_i
+        m + yr,  # capacity: +d_j y_{j,r}
+        m + np.arange(num_routes),  # capacity: -e_r
+        m + num_routes + rt,  # removal limit
+        m + 2 * num_routes + yr,  # insertion limit
+    ]
+    cols_parts = [x_cols, y_cols, x_cols, y_cols, e_cols, x_cols, y_cols]
+    vals_parts = [
+        -np.ones(m),
+        np.ones(ny),
+        -dem,
+        dem[yk],
+        -np.ones(num_routes),
+        np.ones(m),
+        np.ones(ny),
+    ]
+    if guarded:
+        rows_parts += [g0 + rt, g0 + yr, g0 + np.arange(num_routes)]
+        cols_parts += [x_cols, y_cols, s_cols]
+        vals_parts += [-cb.removal_time[cust], cb.insertion_time[cust[yk], yr], -np.ones(num_routes)]
+    rows = np.concatenate(rows_parts)
+    cols = np.concatenate(cols_parts)
+    vals = np.concatenate(vals_parts)
 
     order = np.argsort(cols, kind="stable")
     rows, cols, vals = rows[order], cols[order], vals[order]
@@ -316,23 +430,20 @@ def _build_model(
     np.cumsum(np.bincount(cols, minlength=ncol), out=start[1:])
 
     inf = highspy.kHighsInf
-    row_lower = np.concatenate(
-        [np.zeros(m), np.full(num_routes, -inf), np.full(2 * num_routes, -inf)]
-    )
-    row_upper = np.concatenate(
-        [
-            np.zeros(m),
-            state.vehicle_capacity - load,
-            np.full(2 * num_routes, float(a_param)),
-        ]
-    )
+    row_lower = np.concatenate([np.zeros(m), np.full(3 * num_routes + n_slack, -inf)])
+    row_upper_parts = [np.zeros(m), caps - load, np.full(2 * num_routes, float(a_param))]
+    if guarded:
+        row_upper_parts.append(state.max_shift_duration - cb.route_shift)
+    row_upper = np.concatenate(row_upper_parts)
 
     lp = highspy.HighsLp()
     lp.num_col_ = ncol
     lp.num_row_ = nrow
-    lp.col_cost_ = np.concatenate([-savings, y_cost, np.full(num_routes, e_cost)])
+    lp.col_cost_ = np.concatenate(
+        [-savings, y_cost, np.full(num_routes, e_cost), np.full(n_slack, e_cost)]
+    )
     lp.col_lower_ = np.zeros(ncol)
-    lp.col_upper_ = np.concatenate([np.ones(m + ny), np.full(num_routes, inf)])
+    lp.col_upper_ = np.concatenate([np.ones(m + ny), np.full(num_routes + n_slack, inf)])
     lp.row_lower_ = row_lower
     lp.row_upper_ = row_upper
     lp.a_matrix_.format_ = highspy.MatrixFormat.kColwise
@@ -341,13 +452,16 @@ def _build_model(
     lp.a_matrix_.value_ = vals
     lp.integrality_ = [highspy.HighsVarType.kInteger] * (m + ny) + [
         highspy.HighsVarType.kContinuous
-    ] * num_routes
+    ] * (num_routes + n_slack)
 
     kof = np.full(state.n + 1, -1, dtype=np.int64)
     kof[cust] = np.arange(m)
     ycol = np.full((m, num_routes), -1, dtype=np.int64)
     ycol[yk, yr] = y_cols
-    return _Model(lp, m, ny, num_routes, yk, yr, cust, kof, ycol)
+    return _Model(
+        lp, m, ny, num_routes, yk, yr, cust, kof, ycol,
+        guarded=guarded, slack_start=int(m + ny + num_routes) if guarded else -1,
+    )
 
 
 def _greedy_warm_start(
@@ -359,32 +473,43 @@ def _greedy_warm_start(
     into *finding* a first e=0 incumbent; a warm start removes that cost
     without changing the model or its optimum. For each overloaded route
     (worst first) repeatedly move the (customer, target route) pair with the
-    lowest net cost per unit of overload relieved, honouring capacity and the
-    a_param removal/insertion limits. Returns None if it cannot fully repair
-    (the solver then simply starts cold).
+    lowest net cost per unit of overload relieved, honouring each target's own
+    capacity, the a_param limits, and -- when a shift limit exists -- the target's
+    remaining shift time. Only SAFE insertions are considered (the others have
+    infinite cost). Returns None if it cannot fully repair (the solver then
+    simply starts cold).
     """
     routes = state.routes
     num_routes = len(routes)
-    cap = state.vehicle_capacity
+    caps = state.true_capacities()
     loads = np.array([state.route_load(r) for r in routes], dtype=np.float64)
     removed = np.zeros(num_routes, dtype=np.int64)
     inserted = np.zeros(num_routes, dtype=np.int64)
+    added_time = np.zeros(num_routes, dtype=np.float64)
     moved: list[tuple[int, int]] = []
     moved_set: set[int] = set()
 
-    for r in np.argsort(-(loads - cap), kind="stable"):
+    for r in np.argsort(-(loads - caps), kind="stable"):
         r = int(r)
-        while loads[r] > cap + _TOL and removed[r] < a_param:
-            need = loads[r] - cap
+        while loads[r] > caps[r] + _TOL and removed[r] < a_param:
+            need = loads[r] - caps[r]
             best: Optional[tuple[float, int, int]] = None
             for i in routes[r][1:-1]:
                 d_i = state.demands[i]
                 if i in moved_set or d_i <= 0.0:
                     continue
                 for t in range(num_routes):
-                    if t == r or inserted[t] >= a_param or loads[t] + d_i > cap + _TOL:
+                    if t == r or inserted[t] >= a_param or loads[t] + d_i > caps[t] + _TOL:
                         continue
-                    key = (cb.insertion_cost[i, t] - cb.savings[i]) / min(d_i, need)
+                    c_it = cb.insertion_cost[i, t]
+                    if not np.isfinite(c_it):
+                        continue  # unsafe insertion (shift / time windows)
+                    if cb.guarded and (
+                        added_time[t] + cb.insertion_time[i, t]
+                        > state.max_shift_duration - cb.route_shift[t] + _TOL
+                    ):
+                        continue
+                    key = (c_it - cb.savings[i]) / min(d_i, need)
                     if best is None or key < best[0]:
                         best = (key, int(i), t)
             if best is None:
@@ -394,9 +519,10 @@ def _greedy_warm_start(
             loads[t] += state.demands[i]
             removed[r] += 1
             inserted[t] += 1
+            added_time[t] += cb.insertion_time[i, t]
             moved.append((i, t))
             moved_set.add(i)
-        if loads[r] > cap + _TOL:
+        if loads[r] > caps[r] + _TOL:
             return None
 
     col = np.zeros(model.lp.num_col_, dtype=np.float64)
@@ -404,6 +530,13 @@ def _greedy_warm_start(
         k = model.kof[i]
         col[k] = 1.0
         col[model.ycol[k, t]] = 1.0
+    if model.guarded:  # slack s_r = how far the (additive) guard row is exceeded
+        lhs = np.zeros(num_routes)
+        for i, t in moved:
+            lhs[t] += cb.insertion_time[i, t]
+            lhs[cb.route_of[i]] -= cb.removal_time[i]
+        rhs = state.max_shift_duration - cb.route_shift
+        col[model.slack_start : model.slack_start + num_routes] = np.maximum(0.0, lhs - rhs)
     return col
 
 
@@ -442,7 +575,7 @@ def _apply_moves(state: SolverState, moves: list[Move]) -> list[list[int]]:
                     backward = dist[prev, j] + dist[j, i] + dist[i, nxt]
                     group = [i, j] if forward <= backward else [j, i]
                 new.extend(group)
-        if len(new) > 2:  # drop routes emptied by the surgery
+        if state.fixed_fleet or len(new) > 2:  # fixed fleet: an emptied route is still a vehicle slot
             new_routes.append(new)
     return new_routes
 
@@ -466,6 +599,8 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
     state.capacity_relaxation_gamma = 1.0
     state.evaluate()
     excess_before = state.true_capacity_excess()
+    shift_excess_before = state.total_duration_excess
+    tw_before = state.total_time_window_violation
     if excess_before <= _TOL:
         return MipRepairResult(
             status="already_feasible",
@@ -545,16 +680,28 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
         result.total_seconds = time.perf_counter() - t_start
         return result
 
-    # Apply; keep a snapshot so a non-improving update can be undone.
+    # Apply; keep a snapshot so an update that does not help can be undone.
     old_routes = state.routes
     state.routes = _apply_moves(state, moves)
+    state.canonicalize_routes()  # fixed fleet: heavier routes onto larger vehicles
     state.evaluate()
     excess_after = state.true_capacity_excess()
 
+    # The duration guard is linearised, so re-check the real thing: capacity must
+    # improve, and repairing it must not break the shift limit or time windows.
+    reason = None
     if excess_after > excess_before + _TOL:
+        reason = "capacity"
+    elif state.total_duration_excess > shift_excess_before + _TOL:
+        reason = "shift"
+    elif state.total_time_window_violation > tw_before + _TOL:
+        reason = "time_windows"
+
+    if reason is not None:
         state.routes = old_routes
         state.evaluate()
         result.status = "rolled_back"
+        result.rollback_reason = reason
         result.excess_after = excess_before
     else:
         result.applied = True

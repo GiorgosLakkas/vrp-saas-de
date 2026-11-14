@@ -16,12 +16,18 @@ Delta evaluation (no SolverState cloning, no Python route evaluation per
 candidate):
 - Distance: O(1) edge deltas. 2-opt uses forward/reverse prefix sums, because
   with an asymmetric matrix every arc inside the reversed segment changes cost.
-- Capacity: O(1) change in the (gamma-relaxed) excess of the 1-2 touched routes.
-- Time windows: lateness accumulates down a route (a late arrival delays every
-  later stop), so it cannot be concatenated in O(1). The delta is exact but
-  computed in numba by re-propagating only the 1-2 touched routes, and only for
-  candidates that a lower bound (-tw_weight * current violation of the touched
-  routes) cannot already rule out. With no time windows this cost is zero.
+- Capacity: O(1) change in the (gamma-relaxed) excess of the 1-2 touched routes,
+  against the capacity of each route's own vehicle slot.
+- Shift duration: without time windows a route's work time is travel + service,
+  so its change is O(1) from the duration matrix (prefix sums for 2-opt); the
+  ArbZG break and the `max_shift` excess are then applied to the new work time.
+- Time windows: lateness and waiting accumulate down a route, so neither can be
+  concatenated in O(1). With time windows the delta (time-window violation AND
+  shift excess) is exact but computed in numba by re-propagating only the 1-2
+  touched routes, and only for candidates that a lower bound cannot already rule
+  out. Without time windows this cost is zero.
+- Fixed fleet: empty route slots are legal move targets (opening a route) and an
+  empty route has zero distance, duration and cost.
 
 Rules (see CLAUDE.md):
 - No Euclidean/haversine distance -- read strictly from `distance_matrix[i, j]`
@@ -41,7 +47,11 @@ from typing import Iterable, Optional
 import numpy as np
 from numba import njit
 
-from app.solver.state import SolverState, _route_duration_and_tw_violation_njit
+from app.solver.state import (
+    SolverState,
+    _route_duration_and_tw_violation_njit,
+    _shift_seconds,
+)
 
 Edge = tuple[int, int]
 Route = list[int]
@@ -114,6 +124,15 @@ def _excess(load, cap):
 
 
 @njit(cache=True, nogil=True)
+def _shift_excess(work, enforce, max_shift):
+    """Shift-length excess over `max_shift` for `work` seconds of work."""
+    shift = _shift_seconds(work, enforce)
+    if shift > max_shift:
+        return shift - max_shift
+    return 0.0
+
+
+@njit(cache=True, nogil=True)
 def _blocked(promises, a, b, cost, o1a, o1b, o2a, o2b, o3a, o3b, o4a, o4b):
     """True if the newly formed directed edge (a, b) is tabu at `cost`.
 
@@ -136,11 +155,10 @@ def _blocked(promises, a, b, cost, o1a, o1b, o2a, o2b, o3a, o3b, o4a, o4b):
 
 
 @njit(cache=True, nogil=True)
-def _tw_violation(seq, n, dur, service, earliest, latest):
+def _work_tw(seq, n, dur, service, earliest, latest):
     # Reuses the exact kernel SolverState.evaluate() uses, so the delta
-    # semantics can never drift from the real objective.
-    _, tw = _route_duration_and_tw_violation_njit(seq[:n], dur, service, earliest, latest, True)
-    return tw
+    # semantics (waiting, lateness) can never drift from the real objective.
+    return _route_duration_and_tw_violation_njit(seq[:n], dur, service, earliest, latest, True)
 
 
 @njit(cache=True, nogil=True)
@@ -196,24 +214,31 @@ def _route_loads(buf, lens, demands):
 
 
 @njit(cache=True, nogil=True)
-def _route_tws(buf, lens, dur, service, earliest, latest, has_tw):
-    tws = np.zeros(lens.shape[0], dtype=np.float64)
-    if has_tw:
-        for r in range(lens.shape[0]):
-            tws[r] = _tw_violation(buf[r], lens[r], dur, service, earliest, latest)
-    return tws
+def _route_metrics(buf, lens, dur, service, earliest, latest, has_tw, max_shift, enforce):
+    """Per route: work seconds, time-window violation, shift excess."""
+    num_routes = lens.shape[0]
+    work = np.zeros(num_routes, dtype=np.float64)
+    tws = np.zeros(num_routes, dtype=np.float64)
+    exc = np.zeros(num_routes, dtype=np.float64)
+    for r in range(num_routes):
+        w, t = _route_duration_and_tw_violation_njit(
+            buf[r, : lens[r]], dur, service, earliest, latest, has_tw)
+        work[r] = w
+        tws[r] = t
+        exc[r] = _shift_excess(w, enforce, max_shift)
+    return work, tws, exc
 
 
 @njit(cache=True, nogil=True)
 def _scan_relocation(
-    buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
-    promises, cap, pw, tww, cur_cost, bound, tmp1, tmp2,
+    buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
+    earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+    pw, tww, dpw, cur_cost, bound, tmp1, tmp2,
 ):
-    """Best single-customer relocation (same or different route).
-
-    Returns (delta, r1, i, r2, j): move customer buf[r1, i] so it follows the
-    node at index j of route r2 (index in the ORIGINAL route; for r1 == r2 the
-    customer is removed first and j is never i-1 or i)."""
+    """Best single-customer relocation (same or different route, empty slots
+    included). Returns (delta, r1, i, r2, j): move customer buf[r1, i] so it
+    follows the node at index j of route r2 (index in the ORIGINAL route; for
+    r1 == r2 the customer is removed first and j is never i-1 or i)."""
     num_routes = lens.shape[0]
     best = bound
     b_r1 = -1
@@ -223,38 +248,71 @@ def _scan_relocation(
     for r1 in range(num_routes):
         len1 = lens[r1]
         load1 = loads[r1]
+        cap1 = caps[r1]
+        w1 = route_work[r1]
         for i in range(1, len1 - 1):
             c = buf[r1, i]
             pred = buf[r1, i - 1]
             succ = buf[r1, i + 1]
             dc = demands[c]
+            sc = service[c]
             d_pc = dist[pred, c]
             d_cs = dist[c, succ]
-            bridge = dist[pred, succ] if len1 > 3 else 0.0
+            t_pc = dur[pred, c]
+            t_cs = dur[c, succ]
+            if len1 > 3:
+                bridge = dist[pred, succ]
+                bridge_t = dur[pred, succ]
+            else:
+                bridge = 0.0
+                bridge_t = 0.0
             remove_delta = bridge - d_pc - d_cs
-            pen1_delta = pw * (_excess(load1 - dc, cap) - _excess(load1, cap))
+            remove_dt = bridge_t - t_pc - t_cs
+            pen1_delta = pw * (_excess(load1 - dc, cap1) - _excess(load1, cap1))
             for r2 in range(num_routes):
                 len2 = lens[r2]
                 if r2 != r1:
                     load2 = loads[r2]
-                    cap_delta = pen1_delta + pw * (_excess(load2 + dc, cap) - _excess(load2, cap))
+                    w2 = route_work[r2]
+                    cap_delta = pen1_delta + pw * (
+                        _excess(load2 + dc, caps[r2]) - _excess(load2, caps[r2]))
                     for j in range(0, len2 - 1):
                         u = buf[r2, j]
                         v = buf[r2, j + 1]
-                        delta = remove_delta + dist[u, c] + dist[c, v] - dist[u, v] + cap_delta
+                        if len2 > 2:
+                            d_uv = dist[u, v]
+                            t_uv = dur[u, v]
+                        else:  # empty slot: the pseudo-edge (0, 0) costs nothing
+                            d_uv = 0.0
+                            t_uv = 0.0
+                        delta = remove_delta + dist[u, c] + dist[c, v] - d_uv + cap_delta
                         if has_tw:
-                            if delta - tww * (route_tw[r1] + route_tw[r2]) >= best:
+                            if delta - tww * (route_tw[r1] + route_tw[r2]) \
+                                    - dpw * (route_exc[r1] + route_exc[r2]) >= best:
                                 continue
                             n1 = _copy_without(buf, r1, len1, i, tmp1)
                             n2 = _copy_with_insert(buf, r2, len2, j, c, tmp2)
-                            tw_new = _tw_violation(tmp1, n1, dur, service, earliest, latest) + \
-                                _tw_violation(tmp2, n2, dur, service, earliest, latest)
-                            delta += tww * (tw_new - route_tw[r1] - route_tw[r2])
+                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest)
+                            wk2, tw2 = _work_tw(tmp2, n2, dur, service, earliest, latest)
+                            delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
+                            if use_dur:
+                                delta += dpw * (
+                                    _shift_excess(wk1, enforce, max_shift)
+                                    + _shift_excess(wk2, enforce, max_shift)
+                                    - route_exc[r1] - route_exc[r2])
+                        elif use_dur:
+                            w1n = w1 + remove_dt - sc
+                            w2n = w2 + dur[u, c] + dur[c, v] - t_uv + sc
+                            delta += dpw * (
+                                _shift_excess(w1n, enforce, max_shift)
+                                + _shift_excess(w2n, enforce, max_shift)
+                                - route_exc[r1] - route_exc[r2])
                         if delta >= best:
                             continue
                         cand = cur_cost + delta
-                        if _blocked(promises, pred, succ, cand, pred, c, c, succ, u, v, -1, -1):
-                            continue
+                        if not (pred == 0 and succ == 0):
+                            if _blocked(promises, pred, succ, cand, pred, c, c, succ, u, v, -1, -1):
+                                continue
                         if _blocked(promises, u, c, cand, pred, c, c, succ, u, v, -1, -1):
                             continue
                         if _blocked(promises, c, v, cand, pred, c, c, succ, u, v, -1, -1):
@@ -274,11 +332,16 @@ def _scan_relocation(
                         v = buf[r1, j + 1]
                         delta = remove_delta + dist[u, c] + dist[c, v] - dist[u, v]
                         if has_tw:
-                            if delta - tww * route_tw[r1] >= best:
+                            if delta - tww * route_tw[r1] - dpw * route_exc[r1] >= best:
                                 continue
                             n1 = _copy_relocated_intra(buf, r1, len1, i, j, c, tmp1)
-                            tw_new = _tw_violation(tmp1, n1, dur, service, earliest, latest)
-                            delta += tww * (tw_new - route_tw[r1])
+                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest)
+                            delta += tww * (tw1 - route_tw[r1])
+                            if use_dur:
+                                delta += dpw * (_shift_excess(wk1, enforce, max_shift) - route_exc[r1])
+                        elif use_dur:
+                            w1n = w1 + remove_dt + dur[u, c] + dur[c, v] - dur[u, v]
+                            delta += dpw * (_shift_excess(w1n, enforce, max_shift) - route_exc[r1])
                         if delta >= best:
                             continue
                         cand = cur_cost + delta
@@ -298,11 +361,11 @@ def _scan_relocation(
 
 @njit(cache=True, nogil=True)
 def _scan_swap(
-    buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
-    promises, cap, pw, tww, cur_cost, bound, tmp1, tmp2,
+    buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
+    earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+    pw, tww, dpw, cur_cost, bound, tmp1, tmp2,
 ):
     """Best exchange of two customers (same or different routes).
-
     Returns (delta, r1, p1, r2, p2)."""
     num_routes = lens.shape[0]
     best = bound
@@ -313,14 +376,19 @@ def _scan_swap(
     for r1 in range(num_routes):
         len1 = lens[r1]
         load1 = loads[r1]
+        cap1 = caps[r1]
+        w1 = route_work[r1]
         for p1 in range(1, len1 - 1):
             c1 = buf[r1, p1]
             a1 = buf[r1, p1 - 1]
             b1 = buf[r1, p1 + 1]
             dc1 = demands[c1]
+            sc1 = service[c1]
             for r2 in range(r1, num_routes):
                 len2 = lens[r2]
                 load2 = loads[r2]
+                cap2 = caps[r2]
+                w2 = route_work[r2]
                 start = p1 + 1 if r2 == r1 else 1
                 for p2 in range(start, len2 - 1):
                     c2 = buf[r2, p2]
@@ -330,34 +398,57 @@ def _scan_swap(
                     if adjacent:
                         delta = dist[a1, c2] + dist[c2, c1] + dist[c1, b2] \
                             - dist[a1, c1] - dist[c1, c2] - dist[c2, b2]
+                        dt = dur[a1, c2] + dur[c2, c1] + dur[c1, b2] \
+                            - dur[a1, c1] - dur[c1, c2] - dur[c2, b2]
                     else:
                         delta = dist[a1, c2] + dist[c2, b1] + dist[a2, c1] + dist[c1, b2] \
                             - dist[a1, c1] - dist[c1, b1] - dist[a2, c2] - dist[c2, b2]
+                        dt = dur[a1, c2] + dur[c2, b1] + dur[a2, c1] + dur[c1, b2] \
+                            - dur[a1, c1] - dur[c1, b1] - dur[a2, c2] - dur[c2, b2]
+                    dc2 = demands[c2]
+                    sc2 = service[c2]
                     if r1 != r2:
-                        dc2 = demands[c2]
                         delta += pw * (
-                            _excess(load1 - dc1 + dc2, cap) + _excess(load2 - dc2 + dc1, cap)
-                            - _excess(load1, cap) - _excess(load2, cap)
-                        )
+                            _excess(load1 - dc1 + dc2, cap1) + _excess(load2 - dc2 + dc1, cap2)
+                            - _excess(load1, cap1) - _excess(load2, cap2))
                     if has_tw:
                         if r1 == r2:
-                            if delta - tww * route_tw[r1] >= best:
+                            if delta - tww * route_tw[r1] - dpw * route_exc[r1] >= best:
                                 continue
                             _copy_route(buf, r1, len1, tmp1)
                             tmp1[p1] = c2
                             tmp1[p2] = c1
-                            tw_new = _tw_violation(tmp1, len1, dur, service, earliest, latest)
-                            delta += tww * (tw_new - route_tw[r1])
+                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest)
+                            delta += tww * (tw1 - route_tw[r1])
+                            if use_dur:
+                                delta += dpw * (_shift_excess(wk1, enforce, max_shift) - route_exc[r1])
                         else:
-                            if delta - tww * (route_tw[r1] + route_tw[r2]) >= best:
+                            if delta - tww * (route_tw[r1] + route_tw[r2]) \
+                                    - dpw * (route_exc[r1] + route_exc[r2]) >= best:
                                 continue
                             _copy_route(buf, r1, len1, tmp1)
                             tmp1[p1] = c2
                             _copy_route(buf, r2, len2, tmp2)
                             tmp2[p2] = c1
-                            tw_new = _tw_violation(tmp1, len1, dur, service, earliest, latest) + \
-                                _tw_violation(tmp2, len2, dur, service, earliest, latest)
-                            delta += tww * (tw_new - route_tw[r1] - route_tw[r2])
+                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest)
+                            wk2, tw2 = _work_tw(tmp2, len2, dur, service, earliest, latest)
+                            delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
+                            if use_dur:
+                                delta += dpw * (
+                                    _shift_excess(wk1, enforce, max_shift)
+                                    + _shift_excess(wk2, enforce, max_shift)
+                                    - route_exc[r1] - route_exc[r2])
+                    elif use_dur:
+                        if r1 == r2:
+                            delta += dpw * (_shift_excess(w1 + dt, enforce, max_shift) - route_exc[r1])
+                        else:
+                            # time-only part of the exchange for each route (non-adjacent form)
+                            t1 = dur[a1, c2] + dur[c2, b1] - dur[a1, c1] - dur[c1, b1]
+                            t2 = dur[a2, c1] + dur[c1, b2] - dur[a2, c2] - dur[c2, b2]
+                            delta += dpw * (
+                                _shift_excess(w1 + t1 + sc2 - sc1, enforce, max_shift)
+                                + _shift_excess(w2 + t2 + sc1 - sc2, enforce, max_shift)
+                                - route_exc[r1] - route_exc[r2])
                     if delta >= best:
                         continue
                     cand = cur_cost + delta
@@ -387,18 +478,21 @@ def _scan_swap(
 
 @njit(cache=True, nogil=True)
 def _scan_2opt(
-    buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
-    promises, cap, pw, tww, cur_cost, bound, tmp1, tmp2,
+    buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
+    earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+    pw, tww, dpw, cur_cost, bound, tmp1, tmp2,
 ):
     """Best intra-route 2-opt: break edges (a, a+1) and (b, b+1), reverse the
     segment a+1..b. Returns (delta, r, a, r, b).
 
-    Forward/reverse prefix sums give the exact cost of the reversed segment in
-    O(1) even though the matrix is asymmetric."""
+    Forward/reverse prefix sums (of distance AND duration) give the exact cost
+    of the reversed segment in O(1) even though the matrices are asymmetric."""
     num_routes = lens.shape[0]
     max_len = buf.shape[1]
     fwd = np.zeros(max_len + 1, dtype=np.float64)
     bwd = np.zeros(max_len + 1, dtype=np.float64)
+    tfwd = np.zeros(max_len + 1, dtype=np.float64)
+    tbwd = np.zeros(max_len + 1, dtype=np.float64)
     best = bound
     b_r = -1
     b_a = -1
@@ -407,9 +501,12 @@ def _scan_2opt(
         length = lens[r]
         if length < 5:
             continue
+        w = route_work[r]
         for k in range(length - 1):
             fwd[k + 1] = fwd[k] + dist[buf[r, k], buf[r, k + 1]]
             bwd[k + 1] = bwd[k] + dist[buf[r, k + 1], buf[r, k]]
+            tfwd[k + 1] = tfwd[k] + dur[buf[r, k], buf[r, k + 1]]
+            tbwd[k + 1] = tbwd[k] + dur[buf[r, k + 1], buf[r, k]]
         for a in range(0, length - 3):
             ra = buf[r, a]
             ra1 = buf[r, a + 1]
@@ -419,7 +516,7 @@ def _scan_2opt(
                 delta = dist[ra, rb] + dist[ra1, rb1] + (bwd[b] - bwd[a + 1]) \
                     - dist[ra, ra1] - dist[rb, rb1] - (fwd[b] - fwd[a + 1])
                 if has_tw:
-                    if delta - tww * route_tw[r] >= best:
+                    if delta - tww * route_tw[r] - dpw * route_exc[r] >= best:
                         continue
                     _copy_route(buf, r, length, tmp1)
                     lo = a + 1
@@ -430,8 +527,14 @@ def _scan_2opt(
                         tmp1[hi] = tmp
                         lo += 1
                         hi -= 1
-                    tw_new = _tw_violation(tmp1, length, dur, service, earliest, latest)
-                    delta += tww * (tw_new - route_tw[r])
+                    wk1, tw1 = _work_tw(tmp1, length, dur, service, earliest, latest)
+                    delta += tww * (tw1 - route_tw[r])
+                    if use_dur:
+                        delta += dpw * (_shift_excess(wk1, enforce, max_shift) - route_exc[r])
+                elif use_dur:
+                    dt = dur[ra, rb] + dur[ra1, rb1] + (tbwd[b] - tbwd[a + 1]) \
+                        - dur[ra, ra1] - dur[rb, rb1] - (tfwd[b] - tfwd[a + 1])
+                    delta += dpw * (_shift_excess(w + dt, enforce, max_shift) - route_exc[r])
                 if delta >= best:
                     continue
                 cand = cur_cost + delta
@@ -456,13 +559,17 @@ def _scan_2opt(
 @njit(cache=True, nogil=True)
 def scan_best_move(
     buf, lens, dist, dur, demands, service, earliest, latest, has_tw,
-    promises, cap, pw, tww, cur_cost, tmp1, tmp2,
+    promises, caps, max_shift, enforce, pw, tww, dpw, cur_cost, tmp1, tmp2,
 ):
     """Scan the whole relocation, swap and 2-opt neighborhoods and return the
     single best strictly-improving, non-tabu move as
-    (op_type, r1, idx1, r2, idx2, delta_cost); op_type == OP_NONE if none."""
+    (op_type, r1, idx1, r2, idx2, delta_cost); op_type == OP_NONE if none.
+
+    `caps` holds the (gamma-relaxed) capacity of each route slot."""
+    use_dur = max_shift < 1.0e8
     loads = _route_loads(buf, lens, demands)
-    route_tw = _route_tws(buf, lens, dur, service, earliest, latest, has_tw)
+    route_work, route_tw, route_exc = _route_metrics(
+        buf, lens, dur, service, earliest, latest, has_tw, max_shift, enforce)
     best = -1e-9
     op = 0
     o_r1 = -1
@@ -471,8 +578,9 @@ def scan_best_move(
     o_i2 = -1
 
     d, r1, i1, r2, i2 = _scan_relocation(
-        buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
-        promises, cap, pw, tww, cur_cost, best, tmp1, tmp2)
+        buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
+        earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+        pw, tww, dpw, cur_cost, best, tmp1, tmp2)
     if r1 >= 0:
         best = d
         op = 1
@@ -482,8 +590,9 @@ def scan_best_move(
         o_i2 = i2
 
     d, r1, i1, r2, i2 = _scan_swap(
-        buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
-        promises, cap, pw, tww, cur_cost, best, tmp1, tmp2)
+        buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
+        earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+        pw, tww, dpw, cur_cost, best, tmp1, tmp2)
     if r1 >= 0:
         best = d
         op = 2
@@ -493,8 +602,9 @@ def scan_best_move(
         o_i2 = i2
 
     d, r1, i1, r2, i2 = _scan_2opt(
-        buf, lens, loads, route_tw, dist, dur, demands, service, earliest, latest, has_tw,
-        promises, cap, pw, tww, cur_cost, best, tmp1, tmp2)
+        buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
+        earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+        pw, tww, dpw, cur_cost, best, tmp1, tmp2)
     if r1 >= 0:
         best = d
         op = 3
@@ -514,7 +624,8 @@ def scan_best_move(
 
 
 def _edges_of(route: Route) -> set[Edge]:
-    return set(zip(route[:-1], route[1:]))
+    # (0, 0) is the pseudo-edge of an empty route slot, not a real arc.
+    return {e for e in zip(route[:-1], route[1:]) if e != (0, 0)}
 
 
 def _changed_edges(old_routes: list[Route], new_routes: list[Route]) -> tuple[set[Edge], set[Edge]]:
@@ -547,9 +658,13 @@ def pack_routes(routes: list[Route]) -> tuple[np.ndarray, np.ndarray]:
 
 
 def apply_move(
-    routes: list[Route], op: int, r1: int, i1: int, r2: int, i2: int, cost: float
+    routes: list[Route], op: int, r1: int, i1: int, r2: int, i2: int, cost: float,
+    keep_empty: bool = False,
 ) -> MoveResult:
-    """Apply one move (as returned by `scan_best_move`) to a copy of `routes`."""
+    """Apply one move (as returned by `scan_best_move`) to a copy of `routes`.
+
+    Emptied routes are dropped unless `keep_empty` (fixed fleet: every route is
+    a vehicle slot and an empty one is `[0, 0]`)."""
     new_routes = routes[:]
     if op == OP_RELOCATE:
         old = routes[r1]
@@ -590,7 +705,8 @@ def apply_move(
         raise ValueError(f"unknown op_type {op}")
 
     broken, formed = _changed_edges(old_region, new_region)
-    new_routes = [r for r in new_routes if len(r) > 2]  # drop emptied routes
+    if not keep_empty:
+        new_routes = [r for r in new_routes if len(r) > 2]  # drop emptied routes
     return MoveResult(new_routes, cost, broken, formed, op)
 
 
@@ -620,13 +736,15 @@ def local_search_step(
         buf, lens,
         state.distance_matrix, state.duration_matrix, state.demands, state.service_times,
         state.earliest_arrival, state.latest_arrival, state.has_time_windows,
-        promises_matrix, state.effective_capacity(), state.penalty_weight,
-        state.tw_penalty_weight, float(current_cost),
+        promises_matrix, state.effective_capacities(), state.max_shift_duration,
+        state.enforce_arbzg_breaks, state.penalty_weight, state.tw_penalty_weight,
+        state.duration_penalty_weight, float(current_cost),
         np.zeros(scratch, dtype=np.int64), np.zeros(scratch, dtype=np.int64),
     )
     if op == OP_NONE:
         return None
-    return apply_move(routes, op, r1, i1, r2, i2, current_cost + delta)
+    return apply_move(
+        routes, op, r1, i1, r2, i2, current_cost + delta, keep_empty=state.fixed_fleet)
 
 
 # --------------------------------------------------------------------------
@@ -809,6 +927,7 @@ class Phase1Oscillator:
         if applied:
             record_broken_edges(self.promises_matrix, result.broken_edges, current_cost)
             self.state.routes = result.routes
+            self.state.canonicalize_routes()  # no-op unless fixed fleet
             self.state.evaluate()
 
         current_cost = self.state.total_cost

@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -62,6 +62,16 @@ class EngineConfig:
     min_repair_seconds: float = 0.005
     """Skip a Phase 2 call if less than this much budget remains."""
 
+    enforce_arbzg_breaks: bool = False
+    """German Working Hours Act: add a 30 min break to routes with more than 6 h
+    of work and a 45 min total break above 9 h (see `app.solver.state`). Off by
+    default."""
+
+    repair_initial: bool = True
+    """Run Phase 2 on the constructed solution if it starts capacity-infeasible
+    (e.g. forced merges to fit a fixed fleet), so Phase 1 and `initial_distance`
+    start from a capacity-feasible plan whenever one can be reached."""
+
 
 @dataclass
 class EngineStats:
@@ -75,6 +85,10 @@ class EngineStats:
     initial_distance: float = math.inf
     """Routing distance (m) of the constructed starting solution."""
     initial_feasible: bool = False
+    initial_repaired: bool = False
+    """Phase 2 was needed (and run) on the constructed solution."""
+    duration_penalty_weight: float = 0.0
+    """Shift-excess penalty per second actually used."""
     penalty_weight: float = 0.0
     """Capacity penalty actually used (see `auto_penalty_weight`)."""
     feasible: bool = False
@@ -98,6 +112,21 @@ def auto_penalty_weight(distance_matrix: np.ndarray, demands: np.ndarray) -> flo
     return float(min(max(max_dist / max_demand, 1.0), 1.0e7))
 
 
+def auto_duration_penalty_weight(distance_matrix: np.ndarray, duration_matrix: np.ndarray) -> float:
+    """Shift-excess penalty per second, scaled to the instance.
+
+    Five times the instance's characteristic speed (max_distance / max_duration,
+    metres per second): one second of overtime costs as much as five seconds of
+    driving, so overtime is strongly avoided yet still tradeable against a long
+    detour. For urban speeds (~10 m/s) this is ~50, the same order as the
+    time-window penalty."""
+    max_dist = float(np.max(distance_matrix)) if np.size(distance_matrix) else 0.0
+    max_dur = float(np.max(duration_matrix)) if np.size(duration_matrix) else 0.0
+    if max_dist <= 0.0 or max_dur <= 0.0:
+        return 50.0
+    return float(min(max(5.0 * max_dist / max_dur, 1.0), 1.0e6))
+
+
 class SolverEngine:
     """Orchestrates Phase 1 local search and Phase 2 MIP repair."""
 
@@ -115,9 +144,19 @@ class SolverEngine:
         config: Optional[EngineConfig] = None,
         penalty_weight: Optional[float] = None,
         tw_penalty_weight: float = 50.0,
+        duration_penalty_weight: Optional[float] = None,
+        route_capacities: Optional[Sequence[float]] = None,
     ) -> None:
-        """`penalty_weight=None` (default) scales the capacity penalty to the
-        instance via `auto_penalty_weight`; pass a number to override."""
+        """`penalty_weight` / `duration_penalty_weight` = None (default) scale
+        the capacity / shift-excess penalties to the instance
+        (`auto_penalty_weight`, `auto_duration_penalty_weight`); pass numbers to
+        override.
+
+        `route_capacities` (one entry per vehicle) switches to FIXED-FLEET mode:
+        at most that many routes, each on a vehicle with its own capacity
+        (larger vehicles take heavier routes). Without it any number of routes of
+        capacity `vehicle_capacity` is allowed. With more vehicles than customers
+        only the largest `n` vehicles can ever be used and the rest are ignored."""
         self.config = config or EngineConfig()
         if time_budget_seconds is not None:
             self.config.time_budget_seconds = float(time_budget_seconds)
@@ -135,6 +174,17 @@ class SolverEngine:
             else auto_penalty_weight(np.asarray(distance_matrix), np.asarray(demands))
         )
         self._tw_penalty_weight = tw_penalty_weight
+        self._duration_penalty_weight = (
+            float(duration_penalty_weight)
+            if duration_penalty_weight is not None
+            else auto_duration_penalty_weight(np.asarray(distance_matrix), np.asarray(duration_matrix))
+        )
+        n_customers = len(np.asarray(demands)) - 1
+        self._route_capacities = (
+            sorted((float(c) for c in route_capacities), reverse=True)[: max(n_customers, 1)]
+            if route_capacities is not None
+            else None
+        )
 
         self.stats = EngineStats()
 
@@ -152,6 +202,9 @@ class SolverEngine:
             latest_arrival=self._latest,
             penalty_weight=self._penalty_weight,
             tw_penalty_weight=self._tw_penalty_weight,
+            duration_penalty_weight=self._duration_penalty_weight,
+            route_capacities=self._route_capacities,
+            enforce_arbzg_breaks=self.config.enforce_arbzg_breaks,
         )
         return state.build_initial_solution(self.config.initial_method)
 
@@ -199,9 +252,22 @@ class SolverEngine:
 
         self.stats = EngineStats()
         state = self._build_state()
+        if cfg.repair_initial and state.true_capacity_excess() > _TOL:
+            # e.g. a fixed-fleet construction that had to merge routes past a
+            # vehicle's capacity: repair it before Phase 1 starts.
+            budget = max(0.0, loop_deadline - time.perf_counter())
+            repair = restore_capacity_feasibility(
+                state, cfg.mip, time_budget_seconds=min(budget, 0.4 * cfg.time_budget_seconds)
+            )
+            self.stats.initial_repaired = True
+            self.stats.repair_calls += 1
+            self.stats.repair_seconds += repair.total_seconds
+            self.stats.repairs_restored_feasibility += int(repair.capacity_feasible)
+            self.stats.last_repair = repair
         self.stats.initial_distance = state.routing_distance_cost
         self.stats.initial_feasible = state.is_feasible()
         self.stats.penalty_weight = self._penalty_weight
+        self.stats.duration_penalty_weight = self._duration_penalty_weight
         osc = Phase1Oscillator(state, cfg.phase1)
 
         self.stats.stopped_by = "time_budget"

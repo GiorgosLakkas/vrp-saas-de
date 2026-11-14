@@ -83,6 +83,35 @@ def _offline(monkeypatch):
     app.dependency_overrides.clear()
 
 
+def simulate_route(req: dict, dur, nodes: list[int], enforce_breaks: bool) -> tuple[float, float, float]:
+    """Independent shift model (shares no code with the solver).
+
+    Returns (work, shift, tw_violation): the vehicle leaves the depot at t=0,
+    idles when it arrives before a window opens, is delayed (and counted late)
+    after one closes, and `shift = work + ArbZG break` where work is driving +
+    service + waiting."""
+    orders = req["orders"]
+    clock = 0.0
+    violation = 0.0
+    for a, b in zip(nodes[:-1], nodes[1:]):
+        clock += dur[a, b]
+        if b == 0:
+            break
+        o = orders[b - 1]
+        lo = o.get("earliest_seconds") or 0.0
+        hi = o.get("latest_seconds")
+        if clock < lo:
+            clock = lo  # idle waiting
+        elif hi is not None and clock > hi:
+            violation += clock - hi
+        clock += o["service_seconds"]
+    work = clock
+    brk = 0.0
+    if enforce_breaks:
+        brk = 2700.0 if work > 32_400 else (1800.0 if work > 21_600 else 0.0)
+    return work, work + brk, violation
+
+
 def matrices_for(req: dict):
     coords = [(req["depot"]["lon"], req["depot"]["lat"])] + [(o["lon"], o["lat"]) for o in req["orders"]]
     return fallback_matrices(coords)  # (duration_s, distance_m)
@@ -102,12 +131,13 @@ def verify_solution(req: dict, body: dict, *, expect_all_served: bool = True) ->
         nodes = [0] + [index[s] for s in route["stop_ids"]] + [0]
         km = sum(dist[a, b] for a, b in zip(nodes[:-1], nodes[1:])) / 1000.0
         load = sum(orders[s]["demand"] for s in route["stop_ids"])
-        driving = sum(dur[a, b] for a, b in zip(nodes[:-1], nodes[1:]))
-        service = sum(orders[s]["service_seconds"] for s in route["stop_ids"])
+        enforce = req.get("solver_config", {}).get("enforce_arbzg_breaks", False)
+        _, shift, _ = simulate_route(req, dur, nodes, enforce)
 
         assert route["total_distance_km"] == pytest.approx(km, rel=1e-9, abs=1e-9)
         assert route["total_load"] == pytest.approx(load)
-        assert route["total_duration_seconds"] == pytest.approx(driving + service, rel=1e-9)
+        # shift = driving + service + idle waiting (+ ArbZG break when enabled)
+        assert route["total_duration_seconds"] == pytest.approx(shift, rel=1e-9)
         assert route["vehicle_id"] in vehicles or route["vehicle_id"] == UNASSIGNED
         assert len(route["stop_ids"]) > 0
         served += route["stop_ids"]
@@ -270,7 +300,10 @@ def test_impossible_time_window_is_reported_not_hidden(client):
 # --------------------------------------------------------------------------
 
 
-def test_mixed_capacities_are_planned_for_the_smallest_vehicle(client):
+def test_mixed_capacities_use_each_vehicles_real_capacity(client):
+    """Mixed fleets are no longer clamped to the smallest van: every route is
+    planned against its OWN vehicle's capacity, and nothing is UNASSIGNED while
+    the demand fits the fleet."""
     req = munich_request(n=60, seed=21)
     req["vehicles"] = (
         [{"id": f"BIG-{i}", "capacity": 150.0} for i in range(4)]
@@ -279,16 +312,17 @@ def test_mixed_capacities_are_planned_for_the_smallest_vehicle(client):
     body = client.post(URL, json=req).json()
     ctx = verify_solution(req, body)
     assert body["feasible"] is True
-    assert any("Mixed vehicle capacities" in w for w in body["warnings"])
-    assert all(f["load"] <= 100.0 + 1e-9 for f in ctx["facts"])  # fits ANY vehicle
+    assert not any(r["vehicle_id"] == UNASSIGNED for r in body["routes"])
+    assert not any("Mixed vehicle capacities" in w or "UNASSIGNED" in w for w in body["warnings"])
+
+    for f in ctx["facts"]:  # each route fits ITS vehicle
+        assert f["load"] <= ctx["vehicles"][f["route"]["vehicle_id"]]["capacity"] + 1e-9
     # The largest vehicles are used first: the assigned capacities are exactly the
-    # top-k of the fleet (a trivially-sorted list would not prove this when every
-    # route happens to land on equally small vans), and heavier routes get them.
+    # top-k of the fleet, and heavier routes sit on larger vans.
     by_load = sorted(ctx["facts"], key=lambda f: -f["load"])
     caps = [ctx["vehicles"][f["route"]["vehicle_id"]]["capacity"] for f in by_load]
     fleet = sorted((v["capacity"] for v in req["vehicles"]), reverse=True)
     assert sorted(caps, reverse=True) == fleet[: len(caps)]
-    assert 150.0 in caps  # some routes really do run on BIG vans
     assert caps == sorted(caps, reverse=True)
 
 

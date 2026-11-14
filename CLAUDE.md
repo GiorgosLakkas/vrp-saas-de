@@ -48,9 +48,18 @@ these rules, flag the conflict instead of silently violating a rule.
 Every route in the solution state must track, per vehicle:
 
 - **`capacity`** — physical load carried, checked against the vehicle's
-  max capacity at every point along the route.
-- **`duration`** — total shift time, defined as cumulative driving time
-  (from `duration_matrix`) **plus** each visited customer's `service_time`.
+  max capacity at every point along the route. Capacity may be a single
+  scalar (`vehicle_capacity`, flexible fleet) or per-vehicle
+  (`route_capacities`, fixed heterogeneous fleet) — see "Fixed fleet &
+  heterogeneous capacities" below. Never collapse the per-slot array back
+  to a scalar; `state.true_capacities()` is the one place that resolves it.
+- **`duration`** — total shift time = driving (from `duration_matrix`)
+  **plus** each visited customer's `service_time` **plus** idle waiting
+  (time spent parked before a customer's `earliest_arrival`) **plus**,
+  when `enforce_arbzg_breaks` is set, the mandatory German ArbZG break (see
+  below). Idle waiting is part of the shift even without time windows
+  configured as a feasibility constraint — if `earliest_arrival` is given
+  at all, the wait it causes still counts.
 - Optional **time windows** per customer: `earliest_arrival` and
   `latest_arrival`. When present, arrival times must be propagated and
   violations tracked (not silently clamped) so they can be penalized or
@@ -58,7 +67,52 @@ Every route in the solution state must track, per vehicle:
 
 Feasibility and the objective function must account for all of the above;
 a "feasible" route is one that respects capacity, shift duration, and (when
-given) time windows.
+given) time windows. `SolverState.evaluate()` adds
+`duration_penalty_weight * total_duration_excess` to the objective
+alongside the capacity and time-window penalty terms, so local search
+actively repairs `max_shift_duration` violations, not just capacity ones.
+
+#### German ArbZG break rule
+
+- Governed by `enforce_arbzg_breaks` (default `False`, opt-in per request).
+  Applies to **work seconds** (driving + service + waiting), not wall-clock
+  shift length, and boundaries are exclusive (exactly 6 h needs no break):
+  - work > 6 h (21 600 s) → add a 30 min (1 800 s) break.
+  - work > 9 h (32 400 s) → total break is 45 min (2 700 s), **not**
+    additional to the 30 min.
+- Implemented once in `state._shift_seconds()` / `state.arbzg_break_seconds()`
+  and shared (imported, not reimplemented) by `local_search.py` and
+  `mip_repair.py`. If you need the break amount anywhere else, import these,
+  don't re-derive the thresholds.
+- **Known limitation, keep stating it**: the break only *lengthens the
+  shift total*; it does not delay any customer's modeled arrival time, so a
+  route can be ArbZG-compliant in total duration while a real driver's
+  mid-route break would shift every downstream arrival later. Time windows
+  are not re-propagated around the break.
+
+#### Fixed fleet & heterogeneous capacities
+
+- `route_capacities` (sequence of per-vehicle capacities) or `max_vehicles`
+  (count, flexible scalar capacity) switches a `SolverState` into **fixed
+  fleet** mode: exactly one route slot per vehicle, sorted descending by
+  capacity, padded with empty `[0, 0]` slots up to the fleet size.
+  `state.fixed_fleet` reports which mode is active.
+- `state.true_capacities()` returns the real per-slot capacity array; use it
+  (and `state.true_capacity_excess()`) for feasibility everywhere — never
+  assume `state.vehicle_capacity` applies to every slot once
+  `route_capacities` is set (it is only the *largest* vehicle's capacity,
+  kept for the few call sites that legitimately want one number).
+- `state.canonicalize_routes()` relabels routes so heavier loads sit on
+  larger-capacity slots (empty routes last). It is cost-neutral for
+  distance/shift/time-windows and never increases capacity excess, but it
+  is an optimization/placement heuristic, not a feasibility requirement —
+  every scan and the Phase 2 MIP must already respect whatever capacity is
+  assigned to whatever slot without relying on canonical order. Call it
+  after any move that can change route membership in fixed-fleet mode.
+- **Known limitation, keep stating it**: when total demand exceeds total
+  fleet capacity, the engine falls back to the old flexible-fleet behavior
+  (plan for the smallest vehicle, overflow becomes `UNASSIGNED` with a
+  warning) rather than any partial heterogeneous packing.
 
 ### 4. Code Structure
 
@@ -81,7 +135,7 @@ Keep this separation strict:
 
 ## Tech Stack
 
-- Python, FastAPI (API layer, async)
+- Python, FastAPI + Pydantic (API layer, async)
 - NumPy (state arrays, matrices)
 - Numba `@njit` (hot-path local search)
 - HiGHS via `highspy` (MIP repair)
@@ -113,6 +167,36 @@ Keep this separation strict:
   phase, then calls `Phase1Oscillator.sync_after_external_change()`.
 - Phase 1 operators take an optional absolute `deadline` (`time.perf_counter()`)
   so the engine's time budget holds; keep new operators deadline-aware.
+- **Phase 2 must never trade a capacity fix for a new shift or time-window
+  violation.** Two layers enforce this, and both must stay in place:
+  1. `precompute_cost_benefit()` filters each candidate `(customer, route)`
+     insertion to only the *safe* positions — ones that don't grow the
+     target route's shift excess or time-window violation beyond what it
+     already had (`insertion_cost[i, r] == inf` when no safe position
+     exists). This is exact, O(route length) per candidate, computed once
+     up front, not inside the MIP.
+  2. `_build_model()` additionally carries a **linearised duration guard**
+     (extra rows + non-negative slack columns, priced like capacity excess)
+     whenever a finite `max_shift_duration` exists. This catches the case a
+     per-candidate filter cannot: several individually-safe insertions into
+     the *same* route that are jointly unsafe (their added shift seconds
+     sum past the limit even though no single one would).
+  3. As a last-resort safety net, `mip_repair()` re-checks the real
+     (non-linearised) shift/time-window state after applying the solver's
+     moves and **rolls back** if it got worse (`MipRepairResult.rollback_reason`
+     — `"shift"` or `"time_window"`), rather than ever leaving behind a
+     fresh violation. `MipRepairResult.applied` reflects whether the moves
+     stuck.
+- Phase 2's objective also rewards purely distance-profitable reshuffles of
+  *already-feasible* customers (not just the customers causing the
+  overload) wherever a safe cheaper position exists — including relocating
+  a customer with a tight time window itself, as long as its own arrival
+  time doesn't change. This is by design, not a bug: don't write Phase 2
+  tests that assume only the minimal necessary moves happen. Assert on
+  final feasibility and on the untouched route's *contents* (found by
+  searching `state.routes` for a known customer id), not on exact move
+  lists or fixed route indices — `canonicalize_routes()` can and does
+  relabel which index holds which route after a repair.
 
 ## Phase 1 scan, API and OSRM conventions
 
@@ -136,7 +220,23 @@ Keep this separation strict:
   `(lon, lat)`; index 0 is the depot. If OSRM is down or unconfigured
   (`OSRM_BASE_URL` empty) a deterministic Haversine x 1.35 @ 35 km/h estimate
   is used and the API response carries a warning saying so.
-- **API layer** (`app/api/routes.py`) only maps schemas <-> solver. Mixed fleets
-  are planned for the smallest vehicle capacity; more routes than vehicles means
-  `feasible=false` with `UNASSIGNED` routes; `max_shift_seconds` is checked and
-  reported but not optimized. `time_limit_seconds` bounds the whole request.
+  **Known limitation, keep stating it**: `test_osrm.py` exercises this
+  client against a mocked `httpx` transport only; it has not been verified
+  against a live OSRM server.
+- **API layer** (`app/api/routes.py`) only maps schemas <-> solver.
+  - If total order demand fits the total fleet capacity, the request uses
+    **fixed heterogeneous fleet mode**: each vehicle's real `capacity` is
+    passed through as `route_capacities`, and nothing is `UNASSIGNED`.
+  - Otherwise (demand > total fleet capacity) it falls back to the older
+    **flexible/overflow mode**: routes are planned for the smallest
+    vehicle's capacity and the excess orders come back `UNASSIGNED` with a
+    "exceeds total fleet capacity" warning. This is a known, intentionally
+    simple fallback — it does not attempt a partial heterogeneous packing.
+  - `max_shift_seconds` is taken as the **minimum across all vehicles** (one
+    shift limit applies solver-wide); a warning is added if vehicles
+    actually differ. `enforce_arbzg_breaks` is a solver-wide
+    `solver_config` flag, not per-vehicle.
+  - `time_limit_seconds` bounds the whole request.
+  - **Known limitation, keep stating it**: departure is fixed at `t = 0`
+    for every route — all time windows are relative to shift start, there
+    is no optimal-departure-time search.
