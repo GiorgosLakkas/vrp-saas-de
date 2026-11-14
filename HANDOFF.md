@@ -114,3 +114,27 @@ mutation reverted before the next:
 - The canonicalize_routes() no-op mutation above is reliably caught by only one direct unit
   test; it is not independently re-verified by randomized integration tests at the seeds
   currently used.
+
+## Step 6 — Bilingual dispatcher dashboard
+
+From the repository root:
+
+```bash
+python -m pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+Open `http://127.0.0.1:8000/` to load the German-first dispatcher dashboard. Switch DE / EN in the navigation. Click **Münchner Demo-Datensatz laden (60 Stopps)**, then **Routen optimieren**. The example uses 60 orders, four heterogeneous vans, and deterministic Munich coordinates. CSV import accepts comma- and semicolon-separated headers `id,lat,lon,demand,service_seconds,earliest_seconds,latest_seconds`. Exports use UTF-8 BOM for Excel.
+
+The dashboard loads Tailwind and MapLibre from public CDNs and Carto/OpenStreetMap tiles (internet required for these front-end assets). Stop-to-stop straight polylines visualize optimized sequence; they are **not** road-following navigation geometry. Estimated monthly ROI assumes 22 days, €0.45/km and €32/h with driving-time savings approximated from 35 km/h; it is an indicative estimate, not audited savings. ArbZG break duration contributes to the total shift time but is not inserted into per-stop arrival/departure times by the current engine.
+
+`GET /api/v1/demo-scenario` returns a valid optimization input payload. `POST /api/v1/optimize` now includes per-route `stops_detail` and driving/service/wait/break totals, plus `matrix_source`. Existing response fields remain unchanged.
+
+For local German road matrices, start a compatible OSRM service with Germany map data at `http://localhost:5000` and set:
+
+```bash
+export OSRM_BASE_URL=http://localhost:5000
+uvicorn app.main:app --reload
+```
+
+Unset `OSRM_BASE_URL` for deterministic fallback distance estimates. The endpoint works offline in that mode, but a production service should provision its own OSRM road graph. Run tests with `pytest -v`.

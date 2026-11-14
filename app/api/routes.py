@@ -124,12 +124,34 @@ class OptimizationRequest(BaseModel):
         return self
 
 
+class StopDetail(BaseModel):
+    id: str
+    sequence: int
+    lat: float
+    lon: float
+    demand: float
+    service_seconds: float
+    earliest_seconds: Optional[float] = None
+    latest_seconds: Optional[float] = None
+    arrival_seconds: float
+    start_service_seconds: float
+    wait_seconds: float
+    departure_seconds: float
+    late_seconds: float
+    cumulative_load: float
+
+
 class RouteOut(BaseModel):
     vehicle_id: str
     stop_ids: list[str]
     total_load: float
     total_distance_km: float
     total_duration_seconds: float
+    stops_detail: list[StopDetail] = Field(default_factory=list)
+    driving_seconds: float = 0.0
+    service_seconds: float = 0.0
+    waiting_seconds: float = 0.0
+    break_seconds: float = 0.0
     """Shift length: driving + service + idle waiting, plus the ArbZG break when
     `enforce_arbzg_breaks` is on."""
 
@@ -142,6 +164,7 @@ class OptimizationResponse(BaseModel):
     solve_time_ms: float
     routes: list[RouteOut]
     warnings: list[str] = Field(default_factory=list)
+    matrix_source: str = "unknown"
 
 
 # --------------------------------------------------------------------------
@@ -273,6 +296,33 @@ async def optimize(
     for vid, route_idx in assigned:
         route = state.routes[route_idx]
         shift_seconds, _ = state.route_duration_and_tw_violation(route)
+        elapsed = driving = served = waited = load = 0.0
+        details: list[StopDetail] = []
+        for pos in range(1, len(route) - 1):
+            prev, node = int(route[pos - 1]), int(route[pos])
+            order = orders[node - 1]
+            travel = float(duration[prev, node])
+            driving += travel
+            arrival = elapsed + travel
+            start = max(arrival, order.earliest_seconds or 0.0)
+            wait = start - arrival
+            departure = start + order.service_seconds
+            load += order.demand
+            served += order.service_seconds
+            waited += wait
+            details.append(StopDetail(
+                id=order.id, sequence=pos, lat=order.lat, lon=order.lon,
+                demand=order.demand, service_seconds=order.service_seconds,
+                earliest_seconds=order.earliest_seconds, latest_seconds=order.latest_seconds,
+                arrival_seconds=arrival, start_service_seconds=start,
+                wait_seconds=wait, departure_seconds=departure,
+                late_seconds=max(0.0, arrival - order.latest_seconds) if order.latest_seconds is not None else 0.0,
+                cumulative_load=load,
+            ))
+            elapsed = departure
+        driving += float(duration[int(route[-2]), 0])
+        work = driving + served + waited
+        break_time = max(0.0, shift_seconds - work)
         routes_out.append(
             RouteOut(
                 vehicle_id=vid,
@@ -280,6 +330,8 @@ async def optimize(
                 total_load=route_loads[route_idx],
                 total_distance_km=state.route_distance(route) / 1000.0,
                 total_duration_seconds=shift_seconds,
+                stops_detail=details, driving_seconds=driving,
+                service_seconds=served, waiting_seconds=waited, break_seconds=break_time,
             )
         )
 
@@ -325,4 +377,44 @@ async def optimize(
         solve_time_ms=solve_ms,
         routes=routes_out,
         warnings=warnings,
+        matrix_source=matrices.source,
+    )
+
+
+@router.get("/demo-scenario", response_model=OptimizationRequest)
+def demo_scenario() -> OptimizationRequest:
+    """Deterministic illustrative Munich bakery/gastro route planning dataset."""
+    districts = [
+        ("Schwabing", 48.1624, 11.5864), ("Maxvorstadt", 48.1503, 11.5666),
+        ("Haidhausen", 48.1322, 11.6030), ("Sendling", 48.1181, 11.5439),
+        ("Bogenhausen", 48.1500, 11.6192), ("Neuhausen", 48.1531, 11.5322),
+        ("Pasing", 48.1464, 11.4621), ("Giesing", 48.1123, 11.5920),
+        ("Laim", 48.1391, 11.5014), ("Lehel", 48.1403, 11.5976),
+        ("Westend", 48.1350, 11.5396), ("Au", 48.1244, 11.5951),
+    ]
+    types = ["CAFE", "BISTRO", "HOTEL", "RESTAURANT", "GASTRO"]
+    orders = []
+    for i in range(60):
+        name, lat, lon = districts[i % len(districts)]
+        band = i // len(districts)
+        # Grid-like offsets create reproducible distinct stops within each district.
+        lat += (band - 2) * 0.0017 + ((i * 7) % 3 - 1) * 0.00035
+        lon += (band - 2) * 0.0021 + ((i * 11) % 3 - 1) * 0.0004
+        orders.append(Order(
+            id=f"{types[i % len(types)]}-{name}-{i + 1:02d}",
+            lat=round(lat, 6), lon=round(lon, 6),
+            demand=float(5 + i % 4), service_seconds=float(180 + (i % 5) * 60),
+            earliest_seconds=0.0, latest_seconds=21600.0,
+        ))
+    return OptimizationRequest(
+        depot=Depot(lat=48.1351, lon=11.5820,
+                    address="Großmarkthalle München, Schäftlarnstraße 10, 81371 München"),
+        vehicles=[
+            Vehicle(id="VAN-SPRINTER-1", capacity=140, max_shift_seconds=28800),
+            Vehicle(id="VAN-SPRINTER-2", capacity=140, max_shift_seconds=28800),
+            Vehicle(id="VAN-CADDY-1", capacity=85, max_shift_seconds=28800),
+            Vehicle(id="VAN-CADDY-2", capacity=85, max_shift_seconds=28800),
+        ], orders=orders,
+        solver_config=SolverConfigIn(max_iterations=1500, time_limit_seconds=3.5,
+                                     a_param=2, enforce_arbzg_breaks=True),
     )

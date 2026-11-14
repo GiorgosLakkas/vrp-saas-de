@@ -13,6 +13,8 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from pathlib import Path
 
 from app.api.routes import router
 from app.solver.engine import warmup_solver
@@ -52,3 +54,8 @@ async def health() -> dict:
         "version": APP_VERSION,
         "solver_ready": bool(getattr(app.state, "solver_ready", False)),
     }
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "index.html", media_type="text/html")
