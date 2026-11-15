@@ -138,3 +138,11 @@ uvicorn app.main:app --reload
 ```
 
 Unset `OSRM_BASE_URL` for deterministic fallback distance estimates. The endpoint works offline in that mode, but a production service should provision its own OSRM road graph. Run tests with `pytest -v`.
+
+## Step 6 UI refinement — 2026-11-15
+
+- `app/static/index.html` keeps a **white canvas** across desktop and mobile, with smaller, more consistent cards and clearer dispatching sections. The page still uses zero-build vanilla JS and MapLibre; backend/API and solver modules are unchanged.
+- Language selection is now two explicit `DE` and `EN` controls with `aria-pressed`. German is the default unless the user previously selected English. A supported preference is saved under `localStorage.routepilot_language` when browser storage is available.
+- The initial interface, form hints, placeholders, tooltips, error messages, CSV labels, dynamic KPI values, route tables, map popups, and map fallback message are localized. Switching languages re-renders live route details.
+- Added `tests/test_dashboard_language.py` for dependency-light markup/i18n regression checks. For manual verification, open the dashboard, press `EN`, load the demo, optimize, press `DE`, then confirm table headings and warnings change language without a reload. Check the same workflow on mobile widths.
+- The map depends on external MapLibre/CDN and CARTO tiles. When MapLibre cannot load, an explicit localizable fallback message is displayed; the order, fleet, and CSV tools remain operational.
