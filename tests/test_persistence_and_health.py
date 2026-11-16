@@ -138,7 +138,7 @@ async def test_health_probe_uses_300ms_timeout_and_real_osrm_json(monkeypatch):
         async def get(self, url, params):
             assert "/nearest/v1/driving/" in url
             assert params == {"number": 1}
-            return httpx.Response(200, json={"code": "Ok", "waypoints": [{}]})
+            return httpx.Response(200, json={"code": "Ok", "waypoints": [{}]}, request=httpx.Request("GET", url, params=params))
 
     monkeypatch.setattr(module.httpx, "AsyncClient", MockClient)
     assert await probe_osrm("http://osrm.test:5000") is True
@@ -160,7 +160,7 @@ async def test_osrm_probe_rejects_failed_service(monkeypatch):
             pass
 
         async def get(self, url, params):
-            return httpx.Response(200, json={"code": "NoRoute"})
+            return httpx.Response(200, json={"code": "NoRoute"}, request=httpx.Request("GET", url, params=params))
 
     monkeypatch.setattr(module.httpx, "AsyncClient", MockClient)
     assert await probe_osrm("http://osrm.test:5000") is False
