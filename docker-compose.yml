@@ -10,7 +10,7 @@ services:
       GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-RoutePilotDE/0.2}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
     volumes:
-      - ./data:/opt/routepilot/data
+      - routepilot_data:/opt/routepilot/data
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -36,3 +36,6 @@ services:
         osrm-customize /data/bavaria-latest.osrm
     volumes:
       - ./osrm-data:/data
+
+volumes:
+  routepilot_data:
