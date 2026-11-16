@@ -120,6 +120,24 @@ def test_health_offline_without_osrm_url(monkeypatch):
     assert health["osrm_url"] == ""
 
 
+def test_health_endpoint_reports_configured_osrm(monkeypatch):
+    import importlib
+    module = importlib.import_module("app.main")
+    monkeypatch.setenv("OSRM_BASE_URL", "http://osrm:5000")
+
+    async def live_probe(url):
+        assert url == "http://osrm:5000"
+        return True
+
+    monkeypatch.setattr(module, "probe_osrm", live_probe)
+    with TestClient(app) as client:
+        response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["osrm_connected"] is True
+    assert response.json()["osrm_url"] == "http://osrm:5000"
+
+
 @pytest.mark.asyncio
 async def test_health_probe_uses_300ms_timeout_and_real_osrm_json(monkeypatch):
     import app.main as module
