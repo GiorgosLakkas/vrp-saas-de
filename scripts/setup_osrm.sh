@@ -33,8 +33,8 @@ cd "${ROOT}"
 # Never delete the old preprocessed graph until the new PBF is downloaded.
 echo "Downloading ${REGION} from Geofabrik to ${DATA_DIR}"
 curl --fail --location --retry 3 --retry-delay 3 --continue-at - \
-  --output "${DATA_DIR}/routepilot.osm.pbf.part" "${URL}"
-[[ -s "${DATA_DIR}/routepilot.osm.pbf.part" ]] || {
+  --output "${DATA_DIR}/${REGION}-latest.osm.pbf.part" "${URL}"
+[[ -s "${DATA_DIR}/${REGION}-latest.osm.pbf.part" ]] || {
   echo "Downloaded extract is empty" >&2; exit 1;
 }
 mv -f "${DATA_DIR}/routepilot.osm.pbf.part" "${DATA_DIR}/routepilot.osm.pbf"
