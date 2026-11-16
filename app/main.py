@@ -11,6 +11,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+
+import httpx
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -75,12 +77,32 @@ async def add_security_headers(request: Request, call_next):
 app.include_router(router)
 
 
+async def probe_osrm(base_url: str) -> bool:
+    """Fast, bounded real OSRM probe: an HTTP 200 alone isn't enough."""
+    if not base_url:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(0.3)) as client:
+            response = await client.get(
+                base_url.rstrip("/") + "/nearest/v1/driving/11.582,48.135",
+                params={"number": 1},
+            )
+            response.raise_for_status()
+            data = response.json()
+            return data.get("code") == "Ok" and bool(data.get("waypoints"))
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        return False
+
+
 @app.get("/health", tags=["ops"])
 async def health() -> dict:
+    osrm_url = os.environ.get("OSRM_BASE_URL", "").strip()
     return {
         "status": "ok",
         "version": APP_VERSION,
         "solver_ready": bool(getattr(app.state, "solver_ready", False)),
+        "osrm_connected": await probe_osrm(osrm_url),
+        "osrm_url": osrm_url,
     }
 
 
