@@ -322,7 +322,7 @@ const selected=profilesCache.find(p=>String(p.id)===$('profileSelect').value);
 $('deleteProfile').disabled=!selected;
 if(!selected)return;
 const orders=scenario?.orders||[];
-setScenario({depot:selected.depot,vehicles:selected.vehicles,solver_config:selected.solver_config,orders,scenario_name:selected.name});
+setScenario({depot:{...selected.depot},vehicles:selected.vehicles.map(v=>({...v})),solver_config:{...selected.solver_config},orders,scenario_name:selected.name});
 $('profileSelect').value=String(selected.id);
 $('deleteProfile').disabled=false;
 updateStatus('profileLoaded');
@@ -357,7 +357,7 @@ function renderInfoModal(){
 if(!activeInfo)return;
 const title=activeInfo==='imprint'?'imprint':activeInfo==='privacy'?'privacy':'plans';
 const body=activeInfo==='imprint'?'imprintBody':activeInfo==='privacy'?'privacyBody':'plansIntro';
-$('infoHeading').textContent=tr(title);$('infoBody').textContent=tr(body);
+$('infoHeading').textContent=tr(title);$('infoBody').textContent=tr(body).replaceAll('\\n','\n');
 $('planTierCards').hidden=activeInfo!=='plans';
 }
 document.querySelectorAll('[data-modal]').forEach(button=>button.onclick=()=>{
