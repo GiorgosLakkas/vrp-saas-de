@@ -146,3 +146,65 @@ Unset `OSRM_BASE_URL` for deterministic fallback distance estimates. The endpoin
 - The initial interface, form hints, placeholders, tooltips, error messages, CSV labels, dynamic KPI values, route tables, map popups, and map fallback message are localized. Switching languages re-renders live route details.
 - Added `tests/test_dashboard_language.py` for dependency-light markup/i18n regression checks. For manual verification, open the dashboard, press `EN`, load the demo, optimize, press `DE`, then confirm table headings and warnings change language without a reload. Check the same workflow on mobile widths.
 - The map depends on external MapLibre/CDN and CARTO tiles. When MapLibre cannot load, an explicit localizable fallback message is displayed; the order, fleet, and CSV tools remain operational.
+
+
+## Step 6 MVP deployment (November 2026)
+
+Start locally:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pytest -v
+uvicorn app.main:app --reload
+```
+
+Open http://localhost:8000. The demo data and location-coordinate CSV
+uploads work offline using an estimated asymmetric matrix. Real street matrices
+and route polylines require an OSRM server. Configure `OSRM_BASE_URL` to the
+OSRM service URL and `PHOTON_BASE_URL` to a commercial-use-capable geocoder,
+as needed. Address CSV rows use `id,address,postal_code,city,country,demand`;
+coordinate CSV rows use `id,lat,lon,demand`. Use the downloadable sample CSV
+for both formats. Geocoding results are cached in `data/geocode_cache.json`,
+which contains customer locations and MUST NOT be committed.
+
+Docker API (offline mode):
+
+```bash
+docker compose up --build api
+```
+
+Bavarian road routing requires downloading an OSRM extract and preprocessing
+it (which takes disk space and memory) before enabling the optional profile:
+
+```bash
+mkdir -p data/osrm
+# Download a legally licensed Bavarian .osm.pbf extract to data/osrm/bavaria-latest.osm.pbf
+docker compose --profile preprocess run --rm osrm-prepare
+docker compose --profile routing up -d osrm
+docker compose up --build -d api
+```
+
+The API uses `OSRM_BASE_URL=http://osrm:5000` only when routing is enabled.
+For external deployments configure `CORS_ALLOWED_ORIGINS` as a comma-separated
+list of trusted frontend origins (default is no cross-origin access). The app
+sets baseline response security headers. Frontend CDN assets should be
+self-hosted before tightening CSP for production.
+
+API limits: 250 orders, 30 vehicles per optimize request. Geocoding endpoint
+also limits requests to 250 orders. Evaluate manual route edits with
+`POST /api/v1/evaluate-routes`; edited routes recalculate vehicle load,
+asymmetric driving time, waiting, breaks, and feasibility on server matrices.
+All public Photon / OSM endpoints are subject to provider usage and
+commercial licensing policies; deploy dedicated services for production.
+
+**Operations caveat:** the current ArbZG model adds the mandatory total break
+to shift duration, but does NOT insert it into stop arrival timestamps.
+Thus time windows after a driver break can be optimistic. Do not market this
+as certified legal compliance until the schedule model is expanded and tested.
+
+**Privacy caveat:** order coordinates and geocoded addresses are customer
+data. Apply authentication, retention controls, and data-protection reviews
+before exposing the API publicly. The MVP deployment is intended for trusted
+environments, not unrestricted Internet access.

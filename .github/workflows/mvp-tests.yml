@@ -1,0 +1,35 @@
+name: MVP regression tests
+on:
+  push:
+    branches: ['feature/routepilot-mvp-2026-11']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Test complete repository
+        run: pytest -v
+      - name: Package deliverable
+        if: success()
+        run: |
+          python - <<'PY'
+          import pathlib, zipfile
+          base = pathlib.Path('.')
+          with zipfile.ZipFile('vrp-scaffold-mvp.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+              for p in base.rglob('*'):
+                  if p.is_file() and not any(x in {'.git', '.venv', '.pytest_cache', '__pycache__', 'data'} for x in p.parts) and p.name != 'vrp-scaffold-mvp.zip':
+                      z.write(p, p.as_posix())
+          PY
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: vrp-scaffold-mvp
+          path: vrp-scaffold-mvp.zip

@@ -3,3 +3,10 @@ __pycache__/
 *.pyc
 .DS_Store
 .env
+
+# Customer addresses and local geocoding cache
+data/geocode_cache.json
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
