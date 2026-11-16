@@ -507,3 +507,140 @@ async def geocode_orders(request: GeocodeOrdersRequest) -> GeocodeOrdersResponse
             latest_seconds=item.latest_seconds,
         ))
     return GeocodeOrdersResponse(orders=resolved)
+
+# --------------------------------------------------------------------------
+# Manual route evaluation uses OSRM matrices, NOT coordinate approximations
+# inside the solver. Break calculation reuses the solver's canonical helper.
+# --------------------------------------------------------------------------
+
+class ProposedRoute(BaseModel):
+    vehicle_id: str
+    stop_ids: list[str] = Field(default_factory=list)
+
+
+class EvaluateRoutesRequest(BaseModel):
+    scenario: OptimizationRequest
+    routes: list[ProposedRoute] = Field(min_length=1, max_length=MAX_VEHICLES)
+
+
+@router.post("/evaluate-routes", response_model=OptimizationResponse)
+async def evaluate_routes(
+    request: EvaluateRoutesRequest,
+    osrm_base_url: str = Depends(get_osrm_base_url),
+    matrix_provider: MatrixProvider = Depends(get_matrix_provider),
+) -> OptimizationResponse:
+    """Recompute every edited tour from the same asymmetric matrix semantics.
+
+    This evaluates a dispatcher-proposed plan without re-optimizing its stop
+    sequence. The break is counted in shift length, but not inserted into
+    downstream arrival times (the same documented solver limitation).
+    """
+    from app.solver.state import arbzg_break_seconds
+
+    start_time = time.perf_counter()
+    scenario = request.scenario
+    orders = {o.id: o for o in scenario.orders}
+    vehicles = {v.id: v for v in scenario.vehicles}
+    route_ids = [r.vehicle_id for r in request.routes]
+    if len(route_ids) != len(set(route_ids)):
+        raise HTTPException(422, "duplicate route vehicle IDs")
+    if any(vid not in vehicles for vid in route_ids):
+        raise HTTPException(422, "unknown route vehicle ID")
+    flattened = [oid for route in request.routes for oid in route.stop_ids]
+    if len(flattened) != len(set(flattened)):
+        raise HTTPException(422, "duplicate order assignment")
+    if set(flattened) != set(orders):
+        raise HTTPException(422, "every order must be assigned exactly once")
+    ordered = list(scenario.orders)
+    positions = {o.id: index + 1 for index, o in enumerate(ordered)}
+    coords = [(scenario.depot.lon, scenario.depot.lat)] + [(o.lon, o.lat) for o in ordered]
+    matrices = await matrix_provider(coords, osrm_base_url)
+    dm, tm = matrices.distance_matrix, matrices.duration_matrix
+    n = len(ordered) + 1
+    if dm.shape != (n, n) or tm.shape != (n, n):
+        raise HTTPException(502, "matrix provider returned wrong-sized matrices")
+    if not (np.all(np.isfinite(dm)) and np.all(np.isfinite(tm))):
+        raise HTTPException(502, "matrix provider returned nonfinite entries")
+    warnings: list[str] = []
+    if matrices.source == "fallback":
+        warnings.append("Road distances are offline estimates; OSRM unavailable.")
+    routes: list[RouteOut] = []
+    feasible = True
+    for proposed in request.routes:
+        vehicle = vehicles[proposed.vehicle_id]
+        if not proposed.stop_ids:
+            continue
+        seq = [0] + [positions[oid] for oid in proposed.stop_ids] + [0]
+        elapsed = driving = served = waited = distance_m = load = 0.0
+        details: list[StopDetail] = []
+        late_total = 0.0
+        for i, order_id in enumerate(proposed.stop_ids, 1):
+            o = orders[order_id]
+            prev, node = seq[i - 1], seq[i]
+            travel = float(tm[prev, node])
+            driving += travel
+            distance_m += float(dm[prev, node])
+            arrival = elapsed + travel
+            service_start = max(arrival, o.earliest_seconds or 0.0)
+            wait = service_start - arrival
+            depart = service_start + o.service_seconds
+            late = max(0.0, arrival - o.latest_seconds) if o.latest_seconds is not None else 0.0
+            late_total += late
+            waited += wait
+            served += o.service_seconds
+            load += o.demand
+            details.append(StopDetail(
+                id=o.id, sequence=i, lat=o.lat, lon=o.lon,
+                demand=o.demand, service_seconds=o.service_seconds,
+                earliest_seconds=o.earliest_seconds, latest_seconds=o.latest_seconds,
+                arrival_seconds=arrival, start_service_seconds=service_start,
+                wait_seconds=wait, departure_seconds=depart, late_seconds=late,
+                cumulative_load=load,
+            ))
+            elapsed = depart
+        driving += float(tm[seq[-2], 0])
+        distance_m += float(dm[seq[-2], 0])
+        work = driving + served + waited
+        pause = float(arbzg_break_seconds(work)) if scenario.solver_config.enforce_arbzg_breaks else 0.0
+        shift = work + pause
+        if load > vehicle.capacity + 1e-8:
+            feasible = False
+            warnings.append(f"{vehicle.id}: load {load:g} exceeds capacity {vehicle.capacity:g}")
+        if vehicle.max_shift_seconds is not None and shift > vehicle.max_shift_seconds + 1e-8:
+            feasible = False
+            warnings.append(f"{vehicle.id}: shift duration exceeds limit")
+        if late_total > 1e-8:
+            feasible = False
+            warnings.append(f"{vehicle.id}: time windows violated by {late_total:.0f} s")
+        route_coords = [(scenario.depot.lon, scenario.depot.lat)] + [
+            (orders[oid].lon, orders[oid].lat) for oid in proposed.stop_ids
+        ] + [(scenario.depot.lon, scenario.depot.lat)]
+        geometry, source = await fetch_route_geometry_ex(
+            route_coords, osrm_base_url if matrices.source == "osrm" else ""
+        )
+        routes.append(RouteOut(
+            vehicle_id=vehicle.id,
+            stop_ids=proposed.stop_ids,
+            total_load=load,
+            total_distance_km=distance_m / 1000,
+            total_duration_seconds=shift,
+            stops_detail=details,
+            driving_seconds=driving,
+            service_seconds=served,
+            waiting_seconds=waited,
+            break_seconds=pause,
+            geometry=geometry,
+            geometry_source=source,
+        ))
+    total_km = sum(r.total_distance_km for r in routes)
+    return OptimizationResponse(
+        feasible=feasible,
+        initial_distance_km=total_km,
+        optimized_distance_km=total_km,
+        savings_percent=0,
+        solve_time_ms=(time.perf_counter() - start_time) * 1000,
+        routes=routes,
+        warnings=warnings,
+        matrix_source=matrices.source,
+        geometry_source="osrm" if routes and all(r.geometry_source == "osrm" for r in routes) else "straight_line",
+    )
