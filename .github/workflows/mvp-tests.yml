@@ -1,35 +1,52 @@
-name: MVP regression tests
+name: Sprint 8 beta regression and ZIP
 on:
   push:
-    branches: ['feature/routepilot-mvp-2026-11']
+    branches: ['feature/sprint8-beta-2026-11']
   pull_request:
   workflow_dispatch:
 jobs:
   pytest:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      DATABASE_PATH: ${{ runner.temp }}/routepilot-ci.db
+      OSRM_BASE_URL: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: pip
-      - run: pip install -r requirements.txt
-      - name: Test complete repository
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Validate Bash and dashboard JavaScript
+        run: |
+          bash -n scripts/setup_osrm.sh
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          html = Path("app/static/index.html").read_text()
+          script = html.split("<script>\n", 1)[1].split("</script>", 1)[0]
+          subprocess.run(["node", "--check"], input=script, text=True, check=True)
+          PY
+      - name: Run all Python tests
         run: pytest -v
-      - name: Package deliverable
+      - name: Package complete beta repository
         if: success()
         run: |
           python - <<'PY'
-          import pathlib, zipfile
-          base = pathlib.Path('.')
-          with zipfile.ZipFile('vrp-scaffold-mvp.zip', 'w', zipfile.ZIP_DEFLATED) as z:
-              for p in base.rglob('*'):
-                  if p.is_file() and not any(x in {'.git', '.venv', '.pytest_cache', '__pycache__', 'data'} for x in p.parts) and p.name != 'vrp-scaffold-mvp.zip':
-                      z.write(p, p.as_posix())
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          blocked = {'.git','.venv','.pytest_cache','__pycache__',
+                     '.mypy_cache','osrm-data','data'}
+          with ZipFile('vrp-scaffold-beta.zip','w',ZIP_DEFLATED) as archive:
+              for f in sorted(Path('.').rglob('*')):
+                  if f.is_file() and not any(part in blocked for part in f.parts) and f.name != 'vrp-scaffold-beta.zip':
+                      archive.write(f, f.as_posix())
           PY
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: vrp-scaffold-mvp
-          path: vrp-scaffold-mvp.zip
+          name: vrp-scaffold-beta
+          path: vrp-scaffold-beta.zip
+          retention-days: 30
