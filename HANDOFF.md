@@ -179,11 +179,10 @@ Bavarian road routing requires downloading an OSRM extract and preprocessing
 it (which takes disk space and memory) before enabling the optional profile:
 
 ```bash
-mkdir -p data/osrm
-# Download a legally licensed Bavarian .osm.pbf extract to data/osrm/bavaria-latest.osm.pbf
-docker compose --profile preprocess run --rm osrm-prepare
-docker compose --profile routing up -d osrm
-docker compose up --build -d api
+bash scripts/setup_osrm.sh oberbayern  # fast local test
+# or: bash scripts/setup_osrm.sh bayern # complete Bavaria
+OSRM_BASE_URL=http://osrm:5000 docker compose --profile routing up -d --build
+curl http://localhost:8000/health
 ```
 
 The API uses `OSRM_BASE_URL=http://osrm:5000` only when routing is enabled.
@@ -208,3 +207,70 @@ as certified legal compliance until the schedule model is expanded and tested.
 data. Apply authentication, retention controls, and data-protection reviews
 before exposing the API publicly. The MVP deployment is intended for trusted
 environments, not unrestricted Internet access.
+
+
+## Sprint 8 beta — profiles, navigation, OSRM and legal notes (November 2026)
+
+### Database, schema and privacy
+- Python stdlib `sqlite3` stores profiles in `data/routepilot.db` by default;
+  use `DATABASE_PATH=/tmp/test-routepilot.db` for isolation or an alternate
+  volume. Docker uses the named `routepilot_data` volume mounted at
+  `/opt/routepilot/data`, which remains writable by the unprivileged app user.
+- `GET /api/v1/profiles`, `POST /api/v1/profiles`, and
+  `DELETE /api/v1/profiles/{profile_id}` save named depots, vans and solver
+  configuration. Uploaded orders are NOT included in a saved fleet profile.
+- `GET /api/v1/runs` and `GET /api/v1/runs/{run_id}` provide up to the
+  latest **25 successful optimizations**, including the original request,
+  response and route geometry. `POST /api/v1/evaluate-routes` does not create
+  a new history entry. The database currently has NO tenant or user isolation:
+  it is intended solely for a single trusted installation behind access control.
+- `data/routepilot.db*` and `osrm-data/` are gitignored. Back up and protect
+  the Docker volume, restrict network/API access, and add authentication,
+  authorization, per-tenant scoping, retention/deletion tooling and GDPR
+  processes before hosting multiple customer organizations.
+- Geocoding sends addresses to Photon unless a controlled alternative is
+  configured. Map tiles are fetched from OpenStreetMap. Google Maps receives
+  driver stop coordinates **when a navigation link is opened**. Do NOT claim
+  EU-only data processing until providers and hosting region are verified.
+
+### Driver navigation
+- Optimized and manually evaluated routes include `navigation_urls`.
+- Google Maps URLs are split into consecutive legs retaining stop order and
+  ending at the depot; default **3 waypoints per leg** for mobile browser
+  compatibility. Desktop-only links can use 9. Drivers must open legs
+  sequentially; Google Maps may offer different roads than OSRM.
+- The manifest, CSV export and printable driver sheets include navigation
+  links. Check links manually on real iOS and Android devices before release.
+
+### OSRM provisioning
+- `bash scripts/setup_osrm.sh oberbayern`: downloads Geofabrik Oberbayern
+  and runs `osrm-extract`, `osrm-partition`, and `osrm-customize`
+  via the optional Compose preprocessing service. Run with `bayern` to
+  process the full Bavarian graph. Both use `./osrm-data:/data`.
+- Requires Docker, enough available RAM and disk and Internet access.
+  OSRM extract data belongs in `osrm-data/`, not version control.
+- Set `OSRM_BASE_URL=http://osrm:5000` on the API container to enable
+  roads; without it, the engine falls back to estimated matrices.
+  `GET /health` probes OSRM with a 300ms timeout, returns
+  `osrm_connected` plus `osrm_url`, and never blocks the API health
+  endpoint indefinitely. The navbar refreshes status every 30 seconds.
+- For Germany-wide routing, supply a country-wide OSM extract and ample
+  capacity. Only Oberbayern / Bavaria are scripted at present.
+
+### Legal / billing status
+- The DE/EN Impressum, GDPR and prices panels are **draft placeholders**:
+  replace company name, address, VAT ID, contacts, hosting facts, privacy
+  statements and processor agreements before production. Pricing is proposed
+  Starter €79/month (up to 5 vans) and Pro €179/month (up to 15 vans), with
+  no billing integration. Configure the beta email meta tag to enable the
+  early-access mailto action.
+- Existing ArbZG limitation remains: breaks increase shift totals but do
+  not delay subsequent stop arrival timestamps, so stop ETAs need further
+  work for legally reliable driver schedules.
+
+### Regression / package
+```bash
+pytest -v
+bash -n scripts/setup_osrm.sh
+```
+CI packages a `vrp-scaffold-beta.zip` artifact on passing tests.
