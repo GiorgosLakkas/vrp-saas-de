@@ -39,14 +39,16 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
-from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex
+from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_geometry_ex
+from app.services.geocoding import geocode_address, GeocodingError
 from app.solver.engine import EngineConfig, SolverEngine
 from app.solver.local_search import Phase1Config
 from app.solver.mip_repair import MipRepairConfig
 
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
-MAX_ORDERS = 1000
+MAX_ORDERS = 250
+MAX_VEHICLES = 30
 NO_SHIFT_LIMIT_SECONDS = 1.0e12
 UNASSIGNED = "UNASSIGNED"
 
@@ -104,7 +106,7 @@ class SolverConfigIn(BaseModel):
 
 class OptimizationRequest(BaseModel):
     depot: Depot
-    vehicles: list[Vehicle] = Field(min_length=1)
+    vehicles: list[Vehicle] = Field(min_length=1, max_length=MAX_VEHICLES)
     orders: list[Order] = Field(min_length=1, max_length=MAX_ORDERS)
     solver_config: SolverConfigIn = Field(default_factory=SolverConfigIn)
 
@@ -148,6 +150,8 @@ class RouteOut(BaseModel):
     total_distance_km: float
     total_duration_seconds: float
     stops_detail: list[StopDetail] = Field(default_factory=list)
+    geometry: list[list[float]] = Field(default_factory=list)
+    geometry_source: Literal['osrm', 'straight_line'] = 'straight_line'
     driving_seconds: float = 0.0
     service_seconds: float = 0.0
     waiting_seconds: float = 0.0
@@ -165,6 +169,7 @@ class OptimizationResponse(BaseModel):
     routes: list[RouteOut]
     warnings: list[str] = Field(default_factory=list)
     matrix_source: str = "unknown"
+    geometry_source: Literal['osrm', 'straight_line'] = 'straight_line'
 
 
 # --------------------------------------------------------------------------
@@ -335,6 +340,18 @@ async def optimize(
             )
         )
 
+    # Fetch display geometry separately from the solver and its matrices.
+    # Avoid holding up the response on an unreachable OSRM for every vehicle.
+    async def add_geometry(out: RouteOut) -> None:
+        coords = [(request.depot.lon, request.depot.lat)]
+        coords.extend((s.lon, s.lat) for s in out.stops_detail)
+        coords.append((request.depot.lon, request.depot.lat))
+        out.geometry, out.geometry_source = await fetch_route_geometry_ex(
+            coords, osrm_base_url if matrices.source == 'osrm' else ''
+        )
+
+    await asyncio.gather(*(add_geometry(out) for out in routes_out))
+
     # -- feasibility, honestly reported -----------------------------------
     feasible = state.is_feasible()
     if len(active) > len(request.vehicles):
@@ -378,6 +395,7 @@ async def optimize(
         routes=routes_out,
         warnings=warnings,
         matrix_source=matrices.source,
+        geometry_source=('osrm' if routes_out and all(r.geometry_source == 'osrm' for r in routes_out) else 'straight_line'),
     )
 
 
@@ -418,3 +436,74 @@ def demo_scenario() -> OptimizationRequest:
         solver_config=SolverConfigIn(max_iterations=1500, time_limit_seconds=3.5,
                                      a_param=2, enforce_arbzg_breaks=True),
     )
+
+
+# --------------------------------------------------------------------------
+# CSV address resolution. Clients supply parsed rows, not raw file uploads.
+# --------------------------------------------------------------------------
+
+class GeocodeOrderIn(BaseModel):
+    id: str = Field(min_length=1)
+    lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    lon: Optional[float] = Field(default=None, ge=-180, le=180)
+    address: Optional[str] = None
+    postal_code: Optional[str] = None
+    city: Optional[str] = None
+    country: str = "Germany"
+    demand: float = Field(ge=0)
+    service_seconds: float = Field(default=0, ge=0)
+    earliest_seconds: Optional[float] = Field(default=None, ge=0)
+    latest_seconds: Optional[float] = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_location(self) -> "GeocodeOrderIn":
+        if (self.lat is None) != (self.lon is None):
+            raise ValueError("lat and lon must be provided together")
+        if self.lat is None and not all((self.address, self.postal_code, self.city)):
+            raise ValueError("provide lat/lon or address, postal_code and city")
+        if (self.earliest_seconds is not None and self.latest_seconds is not None
+                and self.earliest_seconds > self.latest_seconds):
+            raise ValueError("earliest_seconds cannot exceed latest_seconds")
+        return self
+
+
+class GeocodeOrdersRequest(BaseModel):
+    orders: list[GeocodeOrderIn] = Field(min_length=1, max_length=MAX_ORDERS)
+
+    @model_validator(mode="after")
+    def ids_unique(self) -> "GeocodeOrdersRequest":
+        ids = [order.id for order in self.orders]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate order ids")
+        return self
+
+
+class GeocodeOrdersResponse(BaseModel):
+    orders: list[Order]
+
+
+@router.post("/geocode-orders", response_model=GeocodeOrdersResponse)
+async def geocode_orders(request: GeocodeOrdersRequest) -> GeocodeOrdersResponse:
+    """Resolve address CSV entries outside the solver; never guess missing points."""
+    resolved = []
+    for item in request.orders:
+        if item.lat is not None and item.lon is not None:
+            lat, lon = item.lat, item.lon
+        else:
+            try:
+                lat, lon = await geocode_address(
+                    item.address or "", item.postal_code or "", item.city or "",
+                    item.country,
+                )
+            except GeocodingError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"order {item.id}: {exc}",
+                ) from exc
+        resolved.append(Order(
+            id=item.id, lat=lat, lon=lon, demand=item.demand,
+            service_seconds=item.service_seconds,
+            earliest_seconds=item.earliest_seconds,
+            latest_seconds=item.latest_seconds,
+        ))
+    return GeocodeOrdersResponse(orders=resolved)

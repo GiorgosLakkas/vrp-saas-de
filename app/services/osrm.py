@@ -264,3 +264,59 @@ async def fetch_osrm_matrices(
     provenance information."""
     result = await fetch_osrm_matrices_ex(coordinates, osrm_base_url, **kwargs)
     return result.duration_matrix, result.distance_matrix
+
+# --------------------------------------------------------------------------
+# Road geometry (GeoJSON coordinates [lon, lat], not solver costs)
+# --------------------------------------------------------------------------
+
+async def fetch_route_geometry(
+    coordinates: list[tuple[float, float]],
+    osrm_base_url: str,
+    *,
+    client: Optional[httpx.AsyncClient] = None,
+) -> list[list[float]]:
+    """Return road geometry from OSRM, or straight waypoints on any failure.
+
+    A route's geometry is for visualization only; it is never fed to the solver.
+    Use fetch_route_geometry_ex to retain the fallback provenance.
+    """
+    geometry, _ = await fetch_route_geometry_ex(
+        coordinates, osrm_base_url, client=client
+    )
+    return geometry
+
+
+async def fetch_route_geometry_ex(
+    coordinates: list[tuple[float, float]],
+    osrm_base_url: str,
+    *,
+    client: Optional[httpx.AsyncClient] = None,
+) -> tuple[list[list[float]], str]:
+    """Return (geometry, 'osrm' | 'straight_line') with a safe fallback."""
+    arr = _validate(coordinates)
+    direct = arr.tolist()
+    if len(direct) < 2 or not osrm_base_url:
+        return direct, "straight_line"
+    owns_client = client is None
+    http = client or httpx.AsyncClient(timeout=8.0)
+    try:
+        response = await http.get(
+            osrm_base_url.rstrip("/") + "/route/v1/driving/" +
+            _coord_path(coordinates),
+            params={"overview": "full", "geometries": "geojson"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("code") != "Ok" or not payload.get("routes"):
+            raise OSRMError("route geometry unavailable")
+        points = payload["routes"][0]["geometry"]["coordinates"]
+        validated = _validate(points).tolist()
+        if len(validated) < 2:
+            raise OSRMError("empty road geometry")
+        return validated, "osrm"
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, OSRMError) as exc:
+        logger.info("Road geometry fallback: %s", exc)
+        return direct, "straight_line"
+    finally:
+        if owns_client:
+            await http.aclose()
