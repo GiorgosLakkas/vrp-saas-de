@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      DATABASE_PATH: ${{ runner.temp }}/routepilot-ci.db
+      DATABASE_PATH: /tmp/routepilot-ci.db
       OSRM_BASE_URL: ""
     steps:
       - uses: actions/checkout@v4
