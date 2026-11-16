@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,8 @@ def database_path() -> Path:
     return Path(os.environ.get("DATABASE_PATH") or DEFAULT_DATABASE_PATH).expanduser()
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect():
     path = database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(path), timeout=10)
@@ -52,12 +54,16 @@ def _connect() -> sqlite3.Connection:
         )
     """)
     db.commit()
-    return db
+    try:
+        with db:
+            yield db
+    finally:
+        db.close()
 
 
 def initialize_database() -> None:
-    db = _connect()
-    db.close()
+    with _connect():
+        pass
 
 
 def _timestamp() -> str:
