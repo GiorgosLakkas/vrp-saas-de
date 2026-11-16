@@ -36,11 +36,13 @@ import time
 from typing import Awaitable, Callable, Literal, Optional
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, model_validator
 
 from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_geometry_ex
 from app.services.geocoding import geocode_address, GeocodingError
+from app.services.navigation import google_maps_leg_urls
+from app import db
 from app.solver.engine import EngineConfig, SolverEngine
 from app.solver.local_search import Phase1Config
 from app.solver.mip_repair import MipRepairConfig
@@ -109,6 +111,7 @@ class OptimizationRequest(BaseModel):
     vehicles: list[Vehicle] = Field(min_length=1, max_length=MAX_VEHICLES)
     orders: list[Order] = Field(min_length=1, max_length=MAX_ORDERS)
     solver_config: SolverConfigIn = Field(default_factory=SolverConfigIn)
+    scenario_name: Optional[str] = Field(default=None, max_length=120)
 
     @model_validator(mode="after")
     def _semantic_checks(self) -> "OptimizationRequest":
@@ -152,6 +155,7 @@ class RouteOut(BaseModel):
     stops_detail: list[StopDetail] = Field(default_factory=list)
     geometry: list[list[float]] = Field(default_factory=list)
     geometry_source: Literal['osrm', 'straight_line'] = 'straight_line'
+    navigation_urls: list[str] = Field(default_factory=list)
     driving_seconds: float = 0.0
     service_seconds: float = 0.0
     waiting_seconds: float = 0.0
@@ -349,6 +353,10 @@ async def optimize(
         out.geometry, out.geometry_source = await fetch_route_geometry_ex(
             coords, osrm_base_url if matrices.source == 'osrm' else ''
         )
+        out.navigation_urls = google_maps_leg_urls(
+            (request.depot.lat, request.depot.lon),
+            [(s.lat, s.lon) for s in out.stops_detail],
+        )
 
     await asyncio.gather(*(add_geometry(out) for out in routes_out))
 
@@ -386,7 +394,7 @@ async def optimize(
     if not math.isfinite(savings):
         savings = 0.0
 
-    return OptimizationResponse(
+    response = OptimizationResponse(
         feasible=feasible,
         initial_distance_km=initial_km,
         optimized_distance_km=optimized_km,
@@ -397,6 +405,15 @@ async def optimize(
         matrix_source=matrices.source,
         geometry_source=('osrm' if routes_out and all(r.geometry_source == 'osrm' for r in routes_out) else 'straight_line'),
     )
+    # Persist successful calculations with full request/response snapshots.
+    # SQLite I/O runs off the async event loop and is isolated from the solver.
+    await asyncio.to_thread(
+        db.add_run,
+        request.scenario_name or request.depot.address or "Daily plan",
+        request.model_dump(mode="json"),
+        response.model_dump(mode="json"),
+    )
+    return response
 
 
 @router.get("/demo-scenario", response_model=OptimizationRequest)
@@ -631,6 +648,10 @@ async def evaluate_routes(
             break_seconds=pause,
             geometry=geometry,
             geometry_source=source,
+            navigation_urls=google_maps_leg_urls(
+                (scenario.depot.lat, scenario.depot.lon),
+                [(orders[oid].lat, orders[oid].lon) for oid in proposed.stop_ids],
+            ),
         ))
     total_km = sum(r.total_distance_km for r in routes)
     return OptimizationResponse(
@@ -644,3 +665,78 @@ async def evaluate_routes(
         matrix_source=matrices.source,
         geometry_source="osrm" if routes and all(r.geometry_source == "osrm" for r in routes) else "straight_line",
     )
+
+
+# --------------------------------------------------------------------------
+# Single-installation fleet profiles and recent plan history
+# --------------------------------------------------------------------------
+
+
+class ProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    depot: Depot
+    vehicles: list[Vehicle] = Field(min_length=1, max_length=MAX_VEHICLES)
+    solver_config: SolverConfigIn = Field(default_factory=SolverConfigIn)
+
+    @model_validator(mode="after")
+    def clean_name_and_ids(self) -> "ProfileCreate":
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("profile name cannot be blank")
+        ids = [vehicle.id for vehicle in self.vehicles]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate vehicle IDs")
+        return self
+
+
+class ProfileOut(ProfileCreate):
+    id: int
+    created_at: str
+
+
+class RunSummary(BaseModel):
+    id: int
+    created_at: str
+    scenario_name: str
+    order_count: int
+    initial_distance_km: float
+    optimized_distance_km: float
+    savings_percent: float
+    feasible: bool
+
+
+class RunDetail(RunSummary):
+    request: OptimizationRequest
+    response: OptimizationResponse
+
+
+@router.get("/profiles", response_model=list[ProfileOut])
+def get_profiles() -> list[dict]:
+    return db.list_profiles()
+
+
+@router.post("/profiles", response_model=ProfileOut, status_code=status.HTTP_201_CREATED)
+def post_profile(profile: ProfileCreate) -> dict:
+    return db.add_profile(
+        profile.name, profile.depot.model_dump(mode="json"),
+        [vehicle.model_dump(mode="json") for vehicle in profile.vehicles],
+        profile.solver_config.model_dump(mode="json"),
+    )
+
+
+@router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_profile(profile_id: int) -> None:
+    if profile_id < 1 or not db.remove_profile(profile_id):
+        raise HTTPException(status_code=404, detail="profile not found")
+
+
+@router.get("/runs", response_model=list[RunSummary])
+def get_runs() -> list[dict]:
+    return db.list_runs()
+
+
+@router.get("/runs/{run_id}", response_model=RunDetail)
+def get_run(run_id: int) -> dict:
+    if run_id < 1 or (run := db.get_run(run_id)) is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return run
