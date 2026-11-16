@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pathlib import Path
 
@@ -44,6 +46,32 @@ app = FastAPI(
     description="Capacitated VRP with optional time windows on asymmetric road matrices.",
     lifespan=lifespan,
 )
+allowed_origins = [origin.strip() for origin in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if origin.strip()]
+if allowed_origins:
+    app.add_middleware(
+        CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"], allow_credentials=False,
+    )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    # Dashboard currently loads MapLibre and Tailwind from CDNs. Production
+    # should self-host these and then tighten script/style directives.
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com "
+        "https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; "
+        "img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
+        "connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
+        "font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    )
+    return response
+
 app.include_router(router)
 
 
