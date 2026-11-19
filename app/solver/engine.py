@@ -146,6 +146,7 @@ class SolverEngine:
         tw_penalty_weight: float = 50.0,
         duration_penalty_weight: Optional[float] = None,
         route_capacities: Optional[Sequence[float]] = None,
+        route_shift_limits: Optional[Sequence[float]] = None,
     ) -> None:
         """`penalty_weight` / `duration_penalty_weight` = None (default) scale
         the capacity / shift-excess penalties to the instance
@@ -180,11 +181,19 @@ class SolverEngine:
             else auto_duration_penalty_weight(np.asarray(distance_matrix), np.asarray(duration_matrix))
         )
         n_customers = len(np.asarray(demands)) - 1
-        self._route_capacities = (
-            sorted((float(c) for c in route_capacities), reverse=True)[: max(n_customers, 1)]
-            if route_capacities is not None
-            else None
-        )
+        self._route_shift_limits = None
+        if route_shift_limits is not None:
+            if route_capacities is None or len(route_shift_limits) != len(route_capacities):
+                raise ValueError("route_shift_limits require one entry per fixed-fleet vehicle")
+            # Do not truncate to the largest n vehicles: smaller vans may have longer shifts.
+            order = sorted(range(len(route_capacities)), key=lambda i: -float(route_capacities[i]))
+            self._route_capacities = [float(route_capacities[i]) for i in order]
+            self._route_shift_limits = [float(route_shift_limits[i]) for i in order]
+        else:
+            self._route_capacities = (
+                sorted((float(c) for c in route_capacities), reverse=True)[: max(n_customers, 1)]
+                if route_capacities is not None else None
+            )
 
         self.stats = EngineStats()
 
@@ -204,6 +213,7 @@ class SolverEngine:
             tw_penalty_weight=self._tw_penalty_weight,
             duration_penalty_weight=self._duration_penalty_weight,
             route_capacities=self._route_capacities,
+            route_shift_limits=self._route_shift_limits,
             enforce_arbzg_breaks=self.config.enforce_arbzg_breaks,
         )
         return state.build_initial_solution(self.config.initial_method)
