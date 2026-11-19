@@ -163,6 +163,7 @@ def numba_best(state: SolverState, promises: np.ndarray):
         state.shift_limits(), state.enforce_arbzg_breaks, state.penalty_weight,
         state.tw_penalty_weight, state.duration_penalty_weight, float(state.total_cost),
         np.zeros(scratch, dtype=np.int64), np.zeros(scratch, dtype=np.int64),
+        state.departure_min, state.departure_max,
     )
 
 
