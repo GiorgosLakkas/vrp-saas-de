@@ -72,23 +72,31 @@ given) time windows. `SolverState.evaluate()` adds
 alongside the capacity and time-window penalty terms, so local search
 actively repairs `max_shift_duration` violations, not just capacity ones.
 
-#### German ArbZG break rule
+#### Modeled German working-time breaks (Sprint 9B)
 
-- Governed by `enforce_arbzg_breaks` (default `False`, opt-in per request).
-  Applies to **work seconds** (driving + service + waiting), not wall-clock
-  shift length, and boundaries are exclusive (exactly 6 h needs no break):
-  - work > 6 h (21 600 s) → add a 30 min (1 800 s) break.
-  - work > 9 h (32 400 s) → total break is 45 min (2 700 s), **not**
-    additional to the 30 min.
-- Implemented once in `state._shift_seconds()` / `state.arbzg_break_seconds()`
-  and shared (imported, not reimplemented) by `local_search.py` and
-  `mip_repair.py`. If you need the break amount anywhere else, import these,
-  don't re-derive the thresholds.
-- **Known limitation, keep stating it**: the break only *lengthens the
-  shift total*; it does not delay any customer's modeled arrival time, so a
-  route can be ArbZG-compliant in total duration while a real driver's
-  mid-route break would shift every downstream arrival later. Time windows
-  are not re-propagated around the break.
+- `enforce_arbzg_breaks` remains opt-in (default False). The deterministic
+  policy uses 30 minutes at 6 h of cumulative work if further work is needed,
+  then 15 minutes at 9 h if further work is needed, and 15 minutes after each
+  further 6 h of work. Exactly ending at a threshold does not require another
+  pause. Additional pauses on long hypothetical shifts do not make them legal.
+- `state._route_schedule_njit()` is the common work/shift/lateness kernel for
+  state, local search (time-window branch), MIP repair and both API endpoints.
+  The no-window JIT scan retains O(1) work deltas using `_shift_seconds()`.
+  `arbzg_break_seconds()` gives statutory minimum totals only, not a timetable.
+- Windows constrain **arrival**, not start or completion of service, as
+  previously. Waiting not covered by a modeled break counts as work; an opening
+  during a break is snapped to its end. Breaks are not counted twice.
+- The API adds `break_events` (start/end/duration seconds relative to t=0)
+  and `break_events_truncated`; shift time includes all breaks even when the
+  event list is capped. Old saved plans require recalculation for timed breaks.
+- This is a **planning approximation**, not legal certification. It assumes
+  travel and service may be interrupted and does not identify safe parking,
+  validate actual rest, or enforce all driving-time, maximum daily work,
+  daily/weekly rest or sector-specific rules. Real-world validation is needed.
+  Relevant references: https://www.gesetze-im-internet.de/arbzg/__4.html
+  and https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:02006R0561-20241231.
+- Do not duplicate the schedule in Python serializers or JavaScript; the
+  dashboard and manifest consume the schedule returned by the API.
 
 #### Fixed fleet & heterogeneous capacities
 
