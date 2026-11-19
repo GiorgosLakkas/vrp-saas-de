@@ -194,11 +194,11 @@ def _schedule_inputs(orders):
     return service, earliest, latest
 
 
-def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, departure=0.0):
+def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, depot_departure=0.0):
     """Serialize the exact same scheduling kernel used by both solver phases."""
     service, earliest, latest = schedule_inputs
     work, shift, late_total, timeline = route_schedule_details(
-        seq, tm, service, earliest, latest, enforce, departure,
+        seq, tm, service, earliest, latest, enforce, depot_departure,
     )
     driving = sum(float(tm[a, b]) for a, b in zip(seq[:-1], seq[1:])) if len(seq) > 2 else 0.0
     distance = sum(float(dm[a, b]) for a, b in zip(seq[:-1], seq[1:])) if len(seq) > 2 else 0.0
@@ -206,7 +206,7 @@ def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, d
     details = []
     for pos, node in enumerate(seq[1:-1], 1):
         order = orders[node - 1]
-        arrival, start, wait, departure, late = map(float, timeline[pos - 1])
+        arrival, start, wait, stop_departure, late = map(float, timeline[pos - 1])
         load += order.demand
         served += order.service_seconds
         waited += wait
@@ -215,7 +215,7 @@ def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, d
             demand=order.demand, service_seconds=order.service_seconds,
             earliest_seconds=order.earliest_seconds, latest_seconds=order.latest_seconds,
             arrival_seconds=arrival, start_service_seconds=start, wait_seconds=wait,
-            departure_seconds=departure, late_seconds=late, cumulative_load=load,
+            departure_seconds=stop_departure, late_seconds=late, cumulative_load=load,
         ))
     pause = max(0.0, shift - work)
     intervals, truncated = planned_break_intervals(pause)
@@ -223,10 +223,10 @@ def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, d
         vehicle_id=vehicle_id, stop_ids=[s.id for s in details],
         total_load=load, total_distance_km=distance / 1000.0,
         total_duration_seconds=shift, stops_detail=details,
-        depot_departure_seconds=departure, depot_return_seconds=departure + shift,
+        depot_departure_seconds=depot_departure, depot_return_seconds=depot_departure + shift,
         driving_seconds=driving, service_seconds=served, waiting_seconds=waited,
         break_seconds=pause, break_events=[
-            BreakEvent(start_seconds=departure+a, end_seconds=departure+b, duration_seconds=b-a)
+            BreakEvent(start_seconds=depot_departure+a, end_seconds=depot_departure+b, duration_seconds=b-a)
             for a, b in intervals
         ], break_events_truncated=truncated,
     ), late_total
