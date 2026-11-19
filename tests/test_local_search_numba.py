@@ -472,3 +472,27 @@ def test_shift_penalty_actively_drives_the_scan():
         off.routes = res_off.routes
         off.evaluate()
         assert off.total_duration_excess >= before - 1e-9
+
+@pytest.mark.parametrize("with_tw,breaks", [(False, False), (True, False), (True, True)])
+def test_mixed_vehicle_shifts_match_bruteforce(with_tw, breaks):
+    for seed in range(30):
+        state = commercial_state(seed, tw=with_tw, breaks=breaks, fleet=True)
+        # Stress unequal limits, including empty vehicle slots and a long-shift van.
+        rng = np.random.default_rng(seed + 9000)
+        state.route_shift_limits = rng.uniform(
+            300., 1000., len(state.routes)
+        ) * (40. if breaks else 3.)
+        state.evaluate()
+        promises = random_promises(state, seed, 0.1)
+        ref_delta, ref_move = brute_force_best(state, promises)
+        op, _, _, _, _, delta = numba_best(state, promises)
+        if ref_move is None:
+            assert op == OP_NONE
+        else:
+            assert op != OP_NONE
+            assert delta == pytest.approx(ref_delta, rel=1e-9, abs=1e-6)
+            result = local_search_step(state, promises, None, state.total_cost)
+            assert result is not None
+            state.routes = result.routes
+            assert state.evaluate() == pytest.approx(result.cost, rel=1e-9, abs=1e-6)
+
