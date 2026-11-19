@@ -46,6 +46,7 @@ from app import db
 from app.solver.engine import EngineConfig, SolverEngine
 from app.solver.local_search import Phase1Config
 from app.solver.mip_repair import MipRepairConfig
+from app.solver.state import planned_break_intervals, route_schedule_details
 
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
@@ -101,9 +102,7 @@ class SolverConfigIn(BaseModel):
     a_param: Literal[1, 2] = 2
     """Phase 2 micro-surgery: max customers moved out of / into a route per round."""
     enforce_arbzg_breaks: bool = False
-    """German Working Hours Act: add a 30 min break to routes with more than 6 h
-    of work (driving + service + waiting) and 45 min in total above 9 h. The break
-    lengthens the shift; it does not delay individual stop arrival times."""
+    """Opt into modeled timed working-time breaks, not a legal certification."""
 
 
 class OptimizationRequest(BaseModel):
@@ -146,6 +145,12 @@ class StopDetail(BaseModel):
     cumulative_load: float
 
 
+class BreakEvent(BaseModel):
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+
+
 class RouteOut(BaseModel):
     vehicle_id: str
     stop_ids: list[str]
@@ -160,8 +165,69 @@ class RouteOut(BaseModel):
     service_seconds: float = 0.0
     waiting_seconds: float = 0.0
     break_seconds: float = 0.0
-    """Shift length: driving + service + idle waiting, plus the ArbZG break when
-    `enforce_arbzg_breaks` is on."""
+    """Modeled pause time, distinct from idle waiting."""
+    break_events: list[BreakEvent] = Field(default_factory=list)
+    break_events_truncated: bool = False
+
+
+def _schedule_inputs(orders):
+    """Convert order schema to solver arrays once per request."""
+    service = np.zeros(len(orders) + 1)
+    earliest = np.zeros(len(orders) + 1)
+    latest = np.full(len(orders) + 1, np.inf)
+    for node, order in enumerate(orders, 1):
+        service[node] = order.service_seconds
+        earliest[node] = order.earliest_seconds or 0.0
+        if order.latest_seconds is not None:
+            latest[node] = order.latest_seconds
+    return service, earliest, latest
+
+
+def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce):
+    """Serialize the exact same scheduling kernel used by both solver phases."""
+    service, earliest, latest = schedule_inputs
+    work, shift, late_total, timeline = route_schedule_details(
+        seq, tm, service, earliest, latest, enforce,
+    )
+    driving = sum(float(tm[a, b]) for a, b in zip(seq[:-1], seq[1:])) if len(seq) > 2 else 0.0
+    distance = sum(float(dm[a, b]) for a, b in zip(seq[:-1], seq[1:])) if len(seq) > 2 else 0.0
+    load = served = waited = 0.0
+    details = []
+    for pos, node in enumerate(seq[1:-1], 1):
+        order = orders[node - 1]
+        arrival, start, wait, departure, late = map(float, timeline[pos - 1])
+        load += order.demand
+        served += order.service_seconds
+        waited += wait
+        details.append(StopDetail(
+            id=order.id, sequence=pos, lat=order.lat, lon=order.lon,
+            demand=order.demand, service_seconds=order.service_seconds,
+            earliest_seconds=order.earliest_seconds, latest_seconds=order.latest_seconds,
+            arrival_seconds=arrival, start_service_seconds=start, wait_seconds=wait,
+            departure_seconds=departure, late_seconds=late, cumulative_load=load,
+        ))
+    pause = max(0.0, shift - work)
+    intervals, truncated = planned_break_intervals(pause)
+    return RouteOut(
+        vehicle_id=vehicle_id, stop_ids=[s.id for s in details],
+        total_load=load, total_distance_km=distance / 1000.0,
+        total_duration_seconds=shift, stops_detail=details,
+        driving_seconds=driving, service_seconds=served, waiting_seconds=waited,
+        break_seconds=pause, break_events=[
+            BreakEvent(start_seconds=a, end_seconds=b, duration_seconds=b-a)
+            for a, b in intervals
+        ], break_events_truncated=truncated,
+    ), late_total
+
+
+def _append_break_warnings(routes, warnings):
+    if any(route.break_events for route in routes):
+        warnings.append(
+            "Modeled breaks affect ETAs; verify safe stopping locations and service interruptions. "
+            "Driving-time rules, daily/weekly rest and legal compliance are not validated."
+        )
+    if any(route.break_events_truncated for route in routes):
+        warnings.append("Break event list truncated; full shift and pause totals are retained.")
 
 
 class OptimizationResponse(BaseModel):
@@ -308,47 +374,14 @@ async def optimize(
     assigned.sort(key=lambda t: (order_of_vehicle.get(t[0], len(order_of_vehicle)), t[1]))
 
     routes_out: list[RouteOut] = []
+    schedule_inputs = _schedule_inputs(orders)
     for vid, route_idx in assigned:
-        route = state.routes[route_idx]
-        shift_seconds, _ = state.route_duration_and_tw_violation(route)
-        elapsed = driving = served = waited = load = 0.0
-        details: list[StopDetail] = []
-        for pos in range(1, len(route) - 1):
-            prev, node = int(route[pos - 1]), int(route[pos])
-            order = orders[node - 1]
-            travel = float(duration[prev, node])
-            driving += travel
-            arrival = elapsed + travel
-            start = max(arrival, order.earliest_seconds or 0.0)
-            wait = start - arrival
-            departure = start + order.service_seconds
-            load += order.demand
-            served += order.service_seconds
-            waited += wait
-            details.append(StopDetail(
-                id=order.id, sequence=pos, lat=order.lat, lon=order.lon,
-                demand=order.demand, service_seconds=order.service_seconds,
-                earliest_seconds=order.earliest_seconds, latest_seconds=order.latest_seconds,
-                arrival_seconds=arrival, start_service_seconds=start,
-                wait_seconds=wait, departure_seconds=departure,
-                late_seconds=max(0.0, arrival - order.latest_seconds) if order.latest_seconds is not None else 0.0,
-                cumulative_load=load,
-            ))
-            elapsed = departure
-        driving += float(duration[int(route[-2]), 0])
-        work = driving + served + waited
-        break_time = max(0.0, shift_seconds - work)
-        routes_out.append(
-            RouteOut(
-                vehicle_id=vid,
-                stop_ids=[orders[c - 1].id for c in route[1:-1]],
-                total_load=route_loads[route_idx],
-                total_distance_km=state.route_distance(route) / 1000.0,
-                total_duration_seconds=shift_seconds,
-                stops_detail=details, driving_seconds=driving,
-                service_seconds=served, waiting_seconds=waited, break_seconds=break_time,
-            )
+        out, _ = _describe_route(
+            vid, state.routes[route_idx], orders, distance, duration,
+            schedule_inputs, cfg.enforce_arbzg_breaks,
         )
+        routes_out.append(out)
+    _append_break_warnings(routes_out, warnings)
 
     # Fetch display geometry separately from the solver and its matrices.
     # Avoid holding up the response on an unreachable OSRM for every vehicle.
@@ -555,10 +588,8 @@ async def evaluate_routes(
     """Recompute every edited tour from the same asymmetric matrix semantics.
 
     This evaluates a dispatcher-proposed plan without re-optimizing its stop
-    sequence. The break is counted in shift length, but not inserted into
-    downstream arrival times (the same documented solver limitation).
+    sequence. Break-aware ETAs use the same timeline as optimization.
     """
-    from app.solver.state import arbzg_break_seconds
 
     start_time = time.perf_counter()
     scenario = request.scenario
@@ -588,44 +619,19 @@ async def evaluate_routes(
     if matrices.source == "fallback":
         warnings.append("Road distances are offline estimates; OSRM unavailable.")
     routes: list[RouteOut] = []
+    schedule_inputs = _schedule_inputs(ordered)
     feasible = True
     for proposed in request.routes:
         vehicle = vehicles[proposed.vehicle_id]
         if not proposed.stop_ids:
             continue
         seq = [0] + [positions[oid] for oid in proposed.stop_ids] + [0]
-        elapsed = driving = served = waited = distance_m = load = 0.0
-        details: list[StopDetail] = []
-        late_total = 0.0
-        for i, order_id in enumerate(proposed.stop_ids, 1):
-            o = orders[order_id]
-            prev, node = seq[i - 1], seq[i]
-            travel = float(tm[prev, node])
-            driving += travel
-            distance_m += float(dm[prev, node])
-            arrival = elapsed + travel
-            service_start = max(arrival, o.earliest_seconds or 0.0)
-            wait = service_start - arrival
-            depart = service_start + o.service_seconds
-            late = max(0.0, arrival - o.latest_seconds) if o.latest_seconds is not None else 0.0
-            late_total += late
-            waited += wait
-            served += o.service_seconds
-            load += o.demand
-            details.append(StopDetail(
-                id=o.id, sequence=i, lat=o.lat, lon=o.lon,
-                demand=o.demand, service_seconds=o.service_seconds,
-                earliest_seconds=o.earliest_seconds, latest_seconds=o.latest_seconds,
-                arrival_seconds=arrival, start_service_seconds=service_start,
-                wait_seconds=wait, departure_seconds=depart, late_seconds=late,
-                cumulative_load=load,
-            ))
-            elapsed = depart
-        driving += float(tm[seq[-2], 0])
-        distance_m += float(dm[seq[-2], 0])
-        work = driving + served + waited
-        pause = float(arbzg_break_seconds(work)) if scenario.solver_config.enforce_arbzg_breaks else 0.0
-        shift = work + pause
+        out, late_total = _describe_route(
+            vehicle.id, seq, ordered, dm, tm, schedule_inputs,
+            scenario.solver_config.enforce_arbzg_breaks,
+        )
+        load = out.total_load
+        shift = out.total_duration_seconds
         if load > vehicle.capacity + 1e-8:
             feasible = False
             warnings.append(f"{vehicle.id}: load {load:g} exceeds capacity {vehicle.capacity:g}")
@@ -641,24 +647,14 @@ async def evaluate_routes(
         geometry, source = await fetch_route_geometry_ex(
             route_coords, osrm_base_url if matrices.source == "osrm" else ""
         )
-        routes.append(RouteOut(
-            vehicle_id=vehicle.id,
-            stop_ids=proposed.stop_ids,
-            total_load=load,
-            total_distance_km=distance_m / 1000,
-            total_duration_seconds=shift,
-            stops_detail=details,
-            driving_seconds=driving,
-            service_seconds=served,
-            waiting_seconds=waited,
-            break_seconds=pause,
-            geometry=geometry,
-            geometry_source=source,
-            navigation_urls=google_maps_leg_urls(
-                (scenario.depot.lat, scenario.depot.lon),
-                [(orders[oid].lat, orders[oid].lon) for oid in proposed.stop_ids],
-            ),
-        ))
+        out.geometry = geometry
+        out.geometry_source = source
+        out.navigation_urls = google_maps_leg_urls(
+            (scenario.depot.lat, scenario.depot.lon),
+            [(orders[oid].lat, orders[oid].lon) for oid in proposed.stop_ids],
+        )
+        routes.append(out)
+    _append_break_warnings(routes, warnings)
     total_km = sum(r.total_distance_km for r in routes)
     return OptimizationResponse(
         feasible=feasible,
