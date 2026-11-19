@@ -38,8 +38,8 @@ Two modes:
   vehicle slot, empty routes included. Local search can move a customer into an
   empty slot (opening a route) but can never exceed the fleet. Slot `r` has
   capacity `route_capacities[r]` (sorted descending); `canonicalize_routes()`
-  relabels routes so heavier ones sit on larger vehicles, which never increases
-  cost (rearrangement inequality).
+  relabels routes so heavier ones sit on larger vehicles for uniform shifts.
+  Mixed shifts are paired with capacities, and preserve vehicle identity.
 
 Rules (see CLAUDE.md):
 - No Euclidean/haversine distance: every cost reads `distance_matrix[i, j]` /
@@ -369,9 +369,8 @@ class SolverState:
         self.routes = [routes[i] for i in owners]
 
     def canonicalize_routes(self) -> None:
-        """Fixed fleet: relabel routes so heavier ones occupy larger vehicles
-        (empty routes last). Cost-neutral for distance, time windows and shift
-        and never increases capacity excess; callers re-evaluate afterwards."""
+        """Uniform-shift fixed fleet: heavier routes occupy larger vehicles.
+        Mixed-shift slots must stay fixed; callers re-evaluate afterwards."""
         if not self.fixed_fleet or self._mixed_shift_limits():
             return  # a load-only relabel can violate a vehicle-specific shift
         loads = [self.route_load(r) if len(r) > 2 else -1.0 for r in self.routes]
