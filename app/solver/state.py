@@ -159,7 +159,7 @@ def _route_load_njit(route: np.ndarray, demands: np.ndarray) -> float:
 @njit(cache=True, nogil=True)
 def _route_schedule_njit(
     route, duration_matrix, service_times, earliest_arrival, latest_arrival,
-    has_time_windows, enforce, details=None,
+    has_time_windows, enforce, details=None, departure=0.0,
 ):
     """Shared timeline: (work, elapsed shift, arrival lateness).
  
@@ -185,10 +185,10 @@ def _route_schedule_njit(
         wait_work = 0.0
         late = 0.0
         if has_time_windows:
-            late = max(0.0, arrival - latest_arrival[v])
+            late = max(0.0, departure + arrival - latest_arrival[v])
             tw += late
-            if clock < earliest_arrival[v]:
-                new_work, new_clock = _wait_until(earliest_arrival[v], enforce)
+            if clock + departure < earliest_arrival[v]:
+                new_work, new_clock = _wait_until(earliest_arrival[v] - departure, enforce)
                 wait_work = max(0.0, new_work - work)
                 work = max(work, new_work)
                 clock = max(clock, new_clock)
@@ -201,10 +201,10 @@ def _route_schedule_njit(
         work += service
         clock = max(clock, _shift_seconds(work, enforce))
         if details is not None:
-            details[idx, 0] = arrival
-            details[idx, 1] = start
+            details[idx, 0] = departure + arrival
+            details[idx, 1] = departure + start
             details[idx, 2] = wait_work
-            details[idx, 3] = clock
+            details[idx, 3] = departure + clock
             details[idx, 4] = late
     return work, clock, tw
 
@@ -222,12 +222,91 @@ def _route_duration_and_tw_violation_njit(
     return work, tw
 
 
-def route_schedule_details(route, duration, service, earliest, latest, enforce):
+@njit(cache=True, nogil=True)
+def _best_route_schedule_njit(
+    route, duration, service, earliest, latest, has_tw, enforce,
+    departure_min, departure_max, shift_limit, tww, dpw,
+):
+    """Deterministic bounded departure search, shared by both solver phases.
+
+    Minimize the existing lateness/shift-excess penalty; ties prefer lower
+    elapsed shift (less waiting), then earlier departure. The fixed-start
+    and no-window paths evaluate once. The flexible path tests endpoints,
+    a small grid and route-derived opening/deadline candidates. Not an
+    exact global continuous-time optimizer, especially with breaks.
+    """
+    w, shift, tw = _route_schedule_njit(
+        route, duration, service, earliest, latest, has_tw, enforce,
+        None, departure_min,
+    )
+    best_d = departure_min
+    if departure_max <= departure_min or not has_tw or len(route) <= 2:
+        return w, shift, tw, best_d
+    best_w, best_s, best_t = w, shift, tw
+    best_ex = max(0.0, shift - shift_limit)
+    best_cost = tww * tw + dpw * best_ex
+    # No-wait prefix bounds yield useful candidates even with very wide
+    # departure intervals. For the break policy these are heuristic bounds.
+    prefix = 0.0
+    opening = departure_min
+    deadline = departure_max
+    for i in range(1, len(route) - 1):
+        node = route[i]
+        prefix += duration[route[i-1], node]
+        elapsed = _shift_seconds(prefix, enforce)
+        opening = max(opening, earliest[node] - elapsed)
+        deadline = min(deadline, latest[node] - elapsed)
+        prefix += service[node]
+    opening = min(departure_max, max(departure_min, opening))
+    deadline = min(departure_max, max(departure_min, deadline))
+    # At most seven extra evaluations, no arrays or Python per candidate.
+    for k in range(7):
+        if k < 4:
+            depart = departure_min + (departure_max - departure_min) * (k + 1) / 4.0
+        elif k == 4:
+            depart = opening
+        elif k == 5:
+            depart = deadline
+        else:
+            depart = min(opening, deadline)
+        if depart == departure_min:
+            continue
+        w, shift, tw = _route_schedule_njit(
+            route, duration, service, earliest, latest, has_tw, enforce,
+            None, depart,
+        )
+        ex = max(0.0, shift - shift_limit)
+        cost = tww * tw + dpw * ex
+        better = cost < best_cost - 1e-8
+        if abs(cost - best_cost) <= 1e-8:
+            violation = tw + ex
+            best_violation = best_t + best_ex
+            better = (violation < best_violation - 1e-8 or
+                      (abs(violation - best_violation) <= 1e-8 and
+                       (shift < best_s - 1e-8 or
+                        (abs(shift - best_s) <= 1e-8 and depart < best_d))))
+        if better:
+            best_w, best_s, best_t, best_d = w, shift, tw, depart
+            best_ex, best_cost = ex, cost
+    return best_w, best_s, best_t, best_d
+
+
+def best_route_departure(route, duration, service, earliest, latest, enforce,
+                         departure_min, departure_max, shift_limit, tww, dpw):
+    """Public boundary helper for manual route evaluation."""
+    _, _, _, depart = _best_route_schedule_njit(
+        np.asarray(route, dtype=np.int64), duration, service, earliest, latest,
+        True, enforce, departure_min, departure_max, shift_limit, tww, dpw,
+    )
+    return float(depart)
+
+
+def route_schedule_details(route, duration, service, earliest, latest, enforce, departure=0.0):
     """Detailed timeline outside the optimization hot path."""
     nodes = np.asarray(route, dtype=np.int64)
     details = np.zeros((max(0, len(nodes) - 2), 5), dtype=np.float64)
     work, shift, tw = _route_schedule_njit(
-        nodes, duration, service, earliest, latest, True, enforce, details,
+        nodes, duration, service, earliest, latest, True, enforce, details, departure,
     )
     return float(work), float(shift), float(tw), details
 
@@ -278,6 +357,8 @@ class SolverState:
         route_capacities: Optional[Sequence[float]] = None,
         max_vehicles: Optional[int] = None,
         route_shift_limits: Optional[Sequence[float]] = None,
+        departure_min: float = 0.0,
+        departure_max: float = 0.0,
         enforce_arbzg_breaks: bool = False,
     ) -> None:
         self.distance_matrix = np.ascontiguousarray(distance_matrix, dtype=np.float64)
@@ -294,6 +375,10 @@ class SolverState:
         self.vehicle_capacity = float(vehicle_capacity)
         self.max_shift_duration = float(max_shift_duration)
         self.enforce_arbzg_breaks = bool(enforce_arbzg_breaks)
+        self.departure_min = float(departure_min)
+        self.departure_max = float(departure_max)
+        if not (0.0 <= self.departure_min <= self.departure_max <= 86400.0):
+            raise ValueError("departure bounds must be ordered within the planning day")
 
         self.has_time_windows = earliest_arrival is not None and latest_arrival is not None
         self.earliest_arrival = (
@@ -359,6 +444,7 @@ class SolverState:
         self.route_loads: list[float] = []
         self.route_work_seconds: list[float] = []
         self.route_durations: list[float] = []
+        self.route_departures: list[float] = []
         self.route_tw_violations: list[float] = []
 
         self.routing_distance_cost: float = 0.0
@@ -434,13 +520,18 @@ class SolverState:
         assert self.route_shift_limits is not None
         routes = self.routes
         loads = [self.route_load(route) for route in routes]
-        durations = [self.route_duration_and_tw_violation(route)[0] for route in routes]
-        candidates = [
-            [slot for slot in range(len(routes))
-             if loads[i] <= self.route_capacities[slot] + 1e-9
-             and durations[i] <= self.route_shift_limits[slot] + 1e-9]
-            for i in range(len(routes))
-        ]
+        candidates = []
+        for i, route in enumerate(routes):
+            compatible = []
+            for slot in range(len(routes)):
+                if loads[i] > self.route_capacities[slot] + 1e-9:
+                    continue
+                shift, tw = self.route_duration_and_tw_violation(route, slot)
+                if shift <= self.route_shift_limits[slot] + 1e-9 and (
+                    self.departure_max == self.departure_min or tw <= 1e-9
+                ):
+                    compatible.append(slot)
+            candidates.append(compatible)
         owners = [-1] * len(routes)
 
         def augment(i: int, seen: set[int]) -> bool:
@@ -651,21 +742,23 @@ class SolverState:
 
     def route_work_and_tw_violation(self, route: Sequence[int]) -> tuple[float, float]:
         """(work seconds = driving + service + waiting, time-window violation)."""
-        work, _, violation = self._schedule(route)
+        work, _, violation, _ = self._schedule(route)
         return work, violation
 
-    def _schedule(self, route: Sequence[int]) -> tuple[float, float, float]:
-        work, shift, tw = _route_schedule_njit(
+    def _schedule(self, route: Sequence[int], slot: Optional[int] = None):
+        work, shift, tw, departure = _best_route_schedule_njit(
             np.asarray(route, dtype=np.int64), self.duration_matrix,
             self.service_times, self.earliest_arrival, self.latest_arrival,
             self.has_time_windows, self.enforce_arbzg_breaks,
+            self.departure_min, self.departure_max, self.shift_limit_of(slot),
+            self.tw_penalty_weight, self.duration_penalty_weight,
         )
-        return float(work), float(shift), float(tw)
+        return float(work), float(shift), float(tw), float(departure)
 
-    def route_duration_and_tw_violation(self, route: Sequence[int]) -> tuple[float, float]:
+    def route_duration_and_tw_violation(self, route: Sequence[int], slot: Optional[int] = None) -> tuple[float, float]:
         """(SHIFT seconds, time-window violation). Shift = work + the ArbZG
         break when `enforce_arbzg_breaks` is on."""
-        _, shift, violation = self._schedule(route)
+        _, shift, violation, _ = self._schedule(route, slot)
         return shift, violation
 
     def penalized_route_cost(self, route: Sequence[int], slot: Optional[int] = None) -> float:
@@ -675,7 +768,7 @@ class SolverState:
             return 0.0
         dist = self.route_distance(route)
         load = self.route_load(route)
-        shift, tw = self.route_duration_and_tw_violation(route)
+        shift, tw = self.route_duration_and_tw_violation(route, slot)
         cap_excess = max(0.0, load - self.capacity_of(slot))
         dur_excess = max(0.0, shift - self.shift_limit_of(slot))
         return (
@@ -701,6 +794,7 @@ class SolverState:
         self.route_loads = []
         self.route_work_seconds = []
         self.route_durations = []
+        self.route_departures = []
         self.route_tw_violations = []
 
         total_distance = 0.0
@@ -715,16 +809,18 @@ class SolverState:
                 self.route_loads.append(0.0)
                 self.route_work_seconds.append(0.0)
                 self.route_durations.append(0.0)
+                self.route_departures.append(self.departure_min)
                 self.route_tw_violations.append(0.0)
                 continue
             dist = self.route_distance(route)
             load = self.route_load(route)
-            work, shift, tw_violation = self._schedule(route)
+            work, shift, tw_violation, departure = self._schedule(route, r)
 
             self.route_distances.append(dist)
             self.route_loads.append(load)
             self.route_work_seconds.append(work)
             self.route_durations.append(shift)
+            self.route_departures.append(departure)
             self.route_tw_violations.append(tw_violation)
 
             total_distance += dist
@@ -796,6 +892,7 @@ class SolverState:
             duration_penalty_weight=self.duration_penalty_weight,
             route_capacities=self.route_capacities,
             route_shift_limits=self.route_shift_limits,
+            departure_min=self.departure_min, departure_max=self.departure_max,
             enforce_arbzg_breaks=self.enforce_arbzg_breaks,
         )
         new_state.capacity_relaxation_gamma = self.capacity_relaxation_gamma
