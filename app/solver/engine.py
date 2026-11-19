@@ -338,4 +338,7 @@ def warmup_solver() -> None:
             config=EngineConfig(time_budget_seconds=1.0, max_iterations=30),
         )
         engine.solve()
+    # Warm the detailed API signature separately; metrics use details=None.
+    from app.solver.state import route_schedule_details
+    route_schedule_details([0, 1, 0], d / 10.0, service, earliest, latest, True)
     warmup_mip()

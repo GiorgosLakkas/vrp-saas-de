@@ -60,8 +60,7 @@ from app.solver.state import (
     DEPOT,
     NO_SHIFT_LIMIT_S,
     SolverState,
-    _route_duration_and_tw_violation_njit,
-    _shift_seconds,
+    _route_schedule_njit,
 )
 
 _TOL = 1e-6
@@ -211,9 +210,8 @@ def _cost_benefit_kernel(
             length = offsets[r + 1] - start
             for k in range(length):
                 tmp[k] = flat[start + k]
-            w, t = _route_duration_and_tw_violation_njit(
-                tmp[:length], dur, service, earliest, latest, has_tw)
-            s = _shift_seconds(w, enforce)
+            w, s, t = _route_schedule_njit(
+                tmp[:length], dur, service, earliest, latest, has_tw, enforce)
             route_shift[r] = s
             route_tw[r] = t
             if s > max_shift[r]:
@@ -238,9 +236,9 @@ def _cost_benefit_kernel(
                     if q != k - start:
                         tmp[n] = flat[start + q]
                         n += 1
-                w, t = _route_duration_and_tw_violation_njit(
-                    tmp[:n], dur, service, earliest, latest, has_tw)
-                removal_time[i] = route_shift[r] - _shift_seconds(w, enforce)
+                w, s, t = _route_schedule_njit(
+                    tmp[:n], dur, service, earliest, latest, has_tw, enforce)
+                removal_time[i] = route_shift[r] - s
 
     # C_{i,r} / pos_{i,r}: cheapest SAFE edge (a, b) of route r to splice i into.
     # Safe = the target route's shift excess and time-window violation do not grow.
@@ -269,9 +267,8 @@ def _cost_benefit_kernel(
                         if start + q == k:
                             tmp[n] = i
                             n += 1
-                    w, t = _route_duration_and_tw_violation_njit(
-                        tmp[:n], dur, service, earliest, latest, has_tw)
-                    s = _shift_seconds(w, enforce)
+                    w, s, t = _route_schedule_njit(
+                        tmp[:n], dur, service, earliest, latest, has_tw, enforce)
                     ex = s - max_shift[r] if s > max_shift[r] else 0.0
                     if ex > route_exc[r] + 1e-9 or t > route_tw[r] + 1e-9:
                         continue

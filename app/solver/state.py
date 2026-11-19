@@ -25,9 +25,9 @@ i.e. `start_service = max(arrival, earliest_arrival)`. Because the departure is
 fixed at t = 0, windows are measured from shift start and no departure-time
 shifting is attempted. The German Working Hours Act (ArbZG) break rule: work
 above 6 h (21,600 s) adds a 30 min (1,800 s) break; above 9 h (32,400 s) the
-total break is 45 min (2,700 s). The break lengthens the SHIFT; it is not
-scheduled at a point in the route, so individual arrival times (and therefore
-time windows) are not delayed by it.
+total break is 45 min (2,700 s). Modeled breaks interrupt the route timeline.
+They are estimates: safe stopping locations and interruptibility of service
+are not known to the solver. Waiting may overlap a scheduled break.
 
 Fleet model
 -----------
@@ -69,7 +69,8 @@ bookkeeping in the numba scans and the Phase 2 model)."""
 
 
 def arbzg_break_seconds(work_seconds: float) -> float:
-    """Mandatory ArbZG break for `work_seconds` of work (driving + service +
+    """Minimum total break under the general ArbZG thresholds (not a schedule);
+    for `work_seconds` of work (driving + service +
     waiting). Boundaries are exclusive: exactly 6 h needs no break."""
     if work_seconds > ARBZG_SECOND_BREAK_AFTER_S:
         return ARBZG_SECOND_BREAK_S
@@ -85,16 +86,58 @@ def arbzg_break_seconds(work_seconds: float) -> float:
 
 @njit(cache=True, nogil=True)
 def _shift_seconds(work, enforce):
-    """Shift length for `work` seconds of work: work plus the ArbZG break when
-    enforced. An empty route (work == 0) has no shift."""
+    """No-wait fast path: clock after work, including timed breaks.
+
+    Breaks start at cumulative work 6h (30 min), 9h (+15 min), then
+    every further 6h (+15 min). Exactly reaching a threshold without
+    more work does not trigger another pause. Long shifts are modeled,
+    not certified as legally permissible.
+    """
     if work <= 0.0:
         return 0.0
-    if enforce:
-        if work > 32400.0:
-            return work + 2700.0
-        if work > 21600.0:
-            return work + 1800.0
-    return work
+    if not enforce:
+        return work
+    if work <= ARBZG_FIRST_BREAK_AFTER_S:
+        return work
+    if work <= ARBZG_SECOND_BREAK_AFTER_S:
+        return work + ARBZG_FIRST_BREAK_S
+    extra = 0.0
+    if work > 54000.0:
+        extra = 900.0 * math.ceil((work - 54000.0) / 21600.0)
+    return work + ARBZG_SECOND_BREAK_S + extra
+
+
+@njit(cache=True, nogil=True)
+def _break_due(work):
+    """Pause required before continuing at an exact cumulative-work threshold."""
+    if work == 21600.0:
+        return 1800.0
+    if work >= 32400.0 and (work - 32400.0) % 21600.0 == 0.0:
+        return 900.0
+    return 0.0
+
+
+@njit(cache=True, nogil=True)
+def _wait_until(target, enforce):
+    """Invert the cumulative work clock; snap an opening inside a pause
+    to its end. Waiting not covered by a modeled pause is counted as work.
+    Returns (cumulative work, wall clock). O(1) even for long idle windows.
+    """
+    if not enforce or target <= 21600.0:
+        return target, target
+    if target <= 23400.0:
+        return 21600.0, 23400.0
+    if target <= 34200.0:
+        return target - 1800.0, target
+    if target <= 35100.0:
+        return 32400.0, 35100.0
+    elapsed = target - 35100.0
+    cycles = math.floor(elapsed / 22500.0)
+    remainder = elapsed - cycles * 22500.0
+    work = 32400.0 + cycles * 21600.0
+    if remainder <= 21600.0:
+        return work + remainder, target
+    return work + 21600.0, 35100.0 + (cycles + 1) * 22500.0
 
 
 @njit(cache=True, nogil=True)
@@ -114,47 +157,99 @@ def _route_load_njit(route: np.ndarray, demands: np.ndarray) -> float:
 
 
 @njit(cache=True, nogil=True)
-def _route_duration_and_tw_violation_njit(
-    route: np.ndarray,
-    duration_matrix: np.ndarray,
-    service_times: np.ndarray,
-    earliest_arrival: np.ndarray,
-    latest_arrival: np.ndarray,
-    has_time_windows: bool,
-) -> tuple[float, float]:
-    """Propagate arrival/departure times along `route`.
-
-    Returns (work_seconds, total_time_window_violation) where
-    work_seconds = driving + service + idle waiting, i.e. the clock when the
-    vehicle is back at the depot (it leaves at t = 0). A customer reached
-    before `earliest_arrival` makes the vehicle wait until it; one reached
-    after `latest_arrival` adds the lateness to the violation and the delay
-    carries on to every later stop. A route with no customers has no duration.
+def _route_schedule_njit(
+    route, duration_matrix, service_times, earliest_arrival, latest_arrival,
+    has_time_windows, enforce, details=None,
+):
+    """Shared timeline: (work, elapsed shift, arrival lateness).
+ 
+    Optional preallocated detail rows hold arrival, service start, idle
+    waiting (excluding breaks), departure and lateness. The metric-only
+    hot path does not allocate detail arrays. Customer windows constrain
+    arrival, as in the legacy API. Break locations are hypothetical.
     """
     if route.shape[0] <= 2:
-        return 0.0, 0.0
-    departure = 0.0
-    total = 0.0
-    tw_violation = 0.0
+        return 0.0, 0.0, 0.0
+    work = 0.0
+    clock = 0.0
+    tw = 0.0
     for idx in range(route.shape[0] - 1):
         u = route[idx]
         v = route[idx + 1]
         travel = duration_matrix[u, v]
-        arrival = departure + travel
-        total += travel
-        if v != DEPOT:
-            start = arrival
-            if has_time_windows:
-                if arrival < earliest_arrival[v]:
-                    start = earliest_arrival[v]
-                    total += start - arrival  # idle waiting
-                elif arrival > latest_arrival[v]:
-                    tw_violation += arrival - latest_arrival[v]
-            departure = start + service_times[v]
-            total += service_times[v]
-        else:
-            departure = arrival
-    return total, tw_violation
+        work += travel
+        clock = max(clock, _shift_seconds(work, enforce))
+        if v == DEPOT:
+            continue
+        arrival = clock
+        wait_work = 0.0
+        late = 0.0
+        if has_time_windows:
+            late = max(0.0, arrival - latest_arrival[v])
+            tw += late
+            if clock < earliest_arrival[v]:
+                new_work, new_clock = _wait_until(earliest_arrival[v], enforce)
+                wait_work = max(0.0, new_work - work)
+                work = max(work, new_work)
+                clock = max(clock, new_clock)
+        service = service_times[v]
+        if enforce and service > 0.0:
+            # Pause at a threshold before starting service, if not already
+            # taken while waiting. Pauses inside service extend departure.
+            clock = max(clock, _shift_seconds(work, True) + _break_due(work))
+        start = clock
+        work += service
+        clock = max(clock, _shift_seconds(work, enforce))
+        if details is not None:
+            details[idx, 0] = arrival
+            details[idx, 1] = start
+            details[idx, 2] = wait_work
+            details[idx, 3] = clock
+            details[idx, 4] = late
+    return work, clock, tw
+
+
+@njit(cache=True, nogil=True)
+def _route_duration_and_tw_violation_njit(
+    route, duration_matrix, service_times, earliest_arrival, latest_arrival,
+    has_time_windows,
+):
+    """Legacy work/lateness helper, with breaks disabled."""
+    work, _, tw = _route_schedule_njit(
+        route, duration_matrix, service_times, earliest_arrival,
+        latest_arrival, has_time_windows, False,
+    )
+    return work, tw
+
+
+def route_schedule_details(route, duration, service, earliest, latest, enforce):
+    """Detailed timeline outside the optimization hot path."""
+    nodes = np.asarray(route, dtype=np.int64)
+    details = np.zeros((max(0, len(nodes) - 2), 5), dtype=np.float64)
+    work, shift, tw = _route_schedule_njit(
+        nodes, duration, service, earliest, latest, True, enforce, details,
+    )
+    return float(work), float(shift), float(tw), details
+
+
+def planned_break_intervals(total_pause, limit=100):
+    """Return modeled (start, end) times, capped for bounded API output.
+
+    The caller must separately flag any omitted events. No geography is
+    inferred: a driving or service segment may need a real safe stop.
+    """
+    intervals = []
+    work_at = 21600.0
+    elapsed_pause = 0.0
+    for i in range(limit):
+        pause = 1800.0 if i == 0 else 900.0
+        if total_pause - elapsed_pause < pause - 1e-5:
+            break
+        start = work_at + elapsed_pause
+        intervals.append((start, start + pause))
+        elapsed_pause += pause
+        work_at += 10800.0 if i == 0 else 21600.0
+    return intervals, total_pause - elapsed_pause > 1e-5
 
 
 class SolverState:
@@ -556,22 +651,22 @@ class SolverState:
 
     def route_work_and_tw_violation(self, route: Sequence[int]) -> tuple[float, float]:
         """(work seconds = driving + service + waiting, time-window violation)."""
-        arr = np.asarray(route, dtype=np.int64)
-        work, violation = _route_duration_and_tw_violation_njit(
-            arr,
-            self.duration_matrix,
-            self.service_times,
-            self.earliest_arrival,
-            self.latest_arrival,
-            self.has_time_windows,
+        work, _, violation = self._schedule(route)
+        return work, violation
+
+    def _schedule(self, route: Sequence[int]) -> tuple[float, float, float]:
+        work, shift, tw = _route_schedule_njit(
+            np.asarray(route, dtype=np.int64), self.duration_matrix,
+            self.service_times, self.earliest_arrival, self.latest_arrival,
+            self.has_time_windows, self.enforce_arbzg_breaks,
         )
-        return float(work), float(violation)
+        return float(work), float(shift), float(tw)
 
     def route_duration_and_tw_violation(self, route: Sequence[int]) -> tuple[float, float]:
         """(SHIFT seconds, time-window violation). Shift = work + the ArbZG
         break when `enforce_arbzg_breaks` is on."""
-        work, violation = self.route_work_and_tw_violation(route)
-        return float(_shift_seconds(work, self.enforce_arbzg_breaks)), violation
+        _, shift, violation = self._schedule(route)
+        return shift, violation
 
     def penalized_route_cost(self, route: Sequence[int], slot: Optional[int] = None) -> float:
         """Distance + penalties of one route placed in vehicle slot `slot`
@@ -624,8 +719,7 @@ class SolverState:
                 continue
             dist = self.route_distance(route)
             load = self.route_load(route)
-            work, tw_violation = self.route_work_and_tw_violation(route)
-            shift = float(_shift_seconds(work, self.enforce_arbzg_breaks))
+            work, shift, tw_violation = self._schedule(route)
 
             self.route_distances.append(dist)
             self.route_loads.append(load)

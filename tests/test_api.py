@@ -84,32 +84,39 @@ def _offline(monkeypatch):
 
 
 def simulate_route(req: dict, dur, nodes: list[int], enforce_breaks: bool) -> tuple[float, float, float]:
-    """Independent shift model (shares no code with the solver).
-
-    Returns (work, shift, tw_violation): the vehicle leaves the depot at t=0,
-    idles when it arrives before a window opens, is delayed (and counted late)
-    after one closes, and `shift = work + ArbZG break` where work is driving +
-    service + waiting."""
+    """Independent event-by-event clock, intentionally not the solver's
+    analytical work-clock / inverse mapping implementation."""
     orders = req["orders"]
-    clock = 0.0
-    violation = 0.0
+    clock = work = violation = 0.0
+    next_pause = 21600.0
+    pause = 1800.0
+
+    def advance(amount, opening=None):
+        nonlocal clock, work, next_pause, pause
+        while (clock < opening if opening is not None else amount > 0.0):
+            if enforce_breaks and work >= next_pause:
+                clock += pause
+                next_pause += 10800.0 if pause == 1800.0 else 21600.0
+                pause = 900.0
+                continue
+            remaining = opening - clock if opening is not None else amount
+            step = min(remaining, next_pause - work) if enforce_breaks else remaining
+            work += step
+            clock += step
+            if opening is None:
+                amount -= step
+
     for a, b in zip(nodes[:-1], nodes[1:]):
-        clock += dur[a, b]
+        advance(float(dur[a, b]))
         if b == 0:
             break
-        o = orders[b - 1]
-        lo = o.get("earliest_seconds") or 0.0
-        hi = o.get("latest_seconds")
-        if clock < lo:
-            clock = lo  # idle waiting
-        elif hi is not None and clock > hi:
-            violation += clock - hi
-        clock += o["service_seconds"]
-    work = clock
-    brk = 0.0
-    if enforce_breaks:
-        brk = 2700.0 if work > 32_400 else (1800.0 if work > 21_600 else 0.0)
-    return work, work + brk, violation
+        order = orders[b - 1]
+        hi = order.get("latest_seconds")
+        if hi is not None:
+            violation += max(0.0, clock - hi)
+        advance(0.0, opening=float(order.get("earliest_seconds") or 0.0))
+        advance(float(order["service_seconds"]))
+    return work, clock, violation
 
 
 def matrices_for(req: dict):
@@ -155,24 +162,8 @@ def verify_solution(req: dict, body: dict, *, expect_all_served: bool = True) ->
 
 
 def total_time_window_violation(req: dict, ctx: dict) -> float:
-    """Simulate every route against the orders' windows (lateness accumulates)."""
-    dur, orders = ctx["dur"], {o["id"]: o for o in req["orders"]}
-    violation = 0.0
-    for f in ctx["facts"]:
-        clock = 0.0
-        for (a, b), stop in zip(zip(f["nodes"][:-1], f["nodes"][1:]), f["route"]["stop_ids"] + [None]):
-            clock += dur[a, b]
-            if stop is None:
-                break
-            o = orders[stop]
-            lo = o.get("earliest_seconds") or 0.0
-            hi = o.get("latest_seconds")
-            if clock < lo:
-                clock = lo
-            elif hi is not None and clock > hi:
-                violation += clock - hi
-            clock += o["service_seconds"]
-    return violation
+    enforce = req.get("solver_config", {}).get("enforce_arbzg_breaks", False)
+    return sum(simulate_route(req, ctx["dur"], f["nodes"], enforce)[2] for f in ctx["facts"])
 
 
 # --------------------------------------------------------------------------

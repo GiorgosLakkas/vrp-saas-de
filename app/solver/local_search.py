@@ -49,7 +49,7 @@ from numba import njit
 
 from app.solver.state import (
     SolverState,
-    _route_duration_and_tw_violation_njit,
+    _route_schedule_njit,
     _shift_seconds,
 )
 
@@ -155,10 +155,11 @@ def _blocked(promises, a, b, cost, o1a, o1b, o2a, o2b, o3a, o3b, o4a, o4b):
 
 
 @njit(cache=True, nogil=True)
-def _work_tw(seq, n, dur, service, earliest, latest):
+def _work_tw(seq, n, dur, service, earliest, latest, enforce):
     # Reuses the exact kernel SolverState.evaluate() uses, so the delta
     # semantics (waiting, lateness) can never drift from the real objective.
-    return _route_duration_and_tw_violation_njit(seq[:n], dur, service, earliest, latest, True)
+    _, shift, tw = _route_schedule_njit(seq[:n], dur, service, earliest, latest, True, enforce)
+    return shift, tw
 
 
 @njit(cache=True, nogil=True)
@@ -221,11 +222,11 @@ def _route_metrics(buf, lens, dur, service, earliest, latest, has_tw, max_shift,
     tws = np.zeros(num_routes, dtype=np.float64)
     exc = np.zeros(num_routes, dtype=np.float64)
     for r in range(num_routes):
-        w, t = _route_duration_and_tw_violation_njit(
-            buf[r, : lens[r]], dur, service, earliest, latest, has_tw)
+        w, shift, t = _route_schedule_njit(
+            buf[r, : lens[r]], dur, service, earliest, latest, has_tw, enforce)
         work[r] = w
         tws[r] = t
-        exc[r] = _shift_excess(w, enforce, max_shift[r])
+        exc[r] = _excess(shift, max_shift[r])
     return work, tws, exc
 
 
@@ -292,13 +293,13 @@ def _scan_relocation(
                                 continue
                             n1 = _copy_without(buf, r1, len1, i, tmp1)
                             n2 = _copy_with_insert(buf, r2, len2, j, c, tmp2)
-                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest)
-                            wk2, tw2 = _work_tw(tmp2, n2, dur, service, earliest, latest)
+                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest, enforce)
+                            wk2, tw2 = _work_tw(tmp2, n2, dur, service, earliest, latest, enforce)
                             delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
                             if use_dur:
                                 delta += dpw * (
-                                    _shift_excess(wk1, enforce, max_shift[r1])
-                                    + _shift_excess(wk2, enforce, max_shift[r2])
+                                    _excess(wk1, max_shift[r1])
+                                    + _excess(wk2, max_shift[r2])
                                     - route_exc[r1] - route_exc[r2])
                         elif use_dur:
                             w1n = w1 + remove_dt - sc
@@ -335,10 +336,10 @@ def _scan_relocation(
                             if delta - tww * route_tw[r1] - dpw * route_exc[r1] >= best:
                                 continue
                             n1 = _copy_relocated_intra(buf, r1, len1, i, j, c, tmp1)
-                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest)
+                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest, enforce)
                             delta += tww * (tw1 - route_tw[r1])
                             if use_dur:
-                                delta += dpw * (_shift_excess(wk1, enforce, max_shift[r1]) - route_exc[r1])
+                                delta += dpw * (_excess(wk1, max_shift[r1]) - route_exc[r1])
                         elif use_dur:
                             w1n = w1 + remove_dt + dur[u, c] + dur[c, v] - dur[u, v]
                             delta += dpw * (_shift_excess(w1n, enforce, max_shift[r1]) - route_exc[r1])
@@ -418,10 +419,10 @@ def _scan_swap(
                             _copy_route(buf, r1, len1, tmp1)
                             tmp1[p1] = c2
                             tmp1[p2] = c1
-                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest)
+                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest, enforce)
                             delta += tww * (tw1 - route_tw[r1])
                             if use_dur:
-                                delta += dpw * (_shift_excess(wk1, enforce, max_shift[r1]) - route_exc[r1])
+                                delta += dpw * (_excess(wk1, max_shift[r1]) - route_exc[r1])
                         else:
                             if delta - tww * (route_tw[r1] + route_tw[r2]) \
                                     - dpw * (route_exc[r1] + route_exc[r2]) >= best:
@@ -430,13 +431,13 @@ def _scan_swap(
                             tmp1[p1] = c2
                             _copy_route(buf, r2, len2, tmp2)
                             tmp2[p2] = c1
-                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest)
-                            wk2, tw2 = _work_tw(tmp2, len2, dur, service, earliest, latest)
+                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest, enforce)
+                            wk2, tw2 = _work_tw(tmp2, len2, dur, service, earliest, latest, enforce)
                             delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
                             if use_dur:
                                 delta += dpw * (
-                                    _shift_excess(wk1, enforce, max_shift[r1])
-                                    + _shift_excess(wk2, enforce, max_shift[r2])
+                                    _excess(wk1, max_shift[r1])
+                                    + _excess(wk2, max_shift[r2])
                                     - route_exc[r1] - route_exc[r2])
                     elif use_dur:
                         if r1 == r2:
@@ -527,10 +528,10 @@ def _scan_2opt(
                         tmp1[hi] = tmp
                         lo += 1
                         hi -= 1
-                    wk1, tw1 = _work_tw(tmp1, length, dur, service, earliest, latest)
+                    wk1, tw1 = _work_tw(tmp1, length, dur, service, earliest, latest, enforce)
                     delta += tww * (tw1 - route_tw[r])
                     if use_dur:
-                        delta += dpw * (_shift_excess(wk1, enforce, max_shift[r]) - route_exc[r])
+                        delta += dpw * (_excess(wk1, max_shift[r]) - route_exc[r])
                 elif use_dur:
                     dt = dur[ra, rb] + dur[ra1, rb1] + (tbwd[b] - tbwd[a + 1]) \
                         - dur[ra, ra1] - dur[rb, rb1] - (tfwd[b] - tfwd[a + 1])
