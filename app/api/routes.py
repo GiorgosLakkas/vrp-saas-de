@@ -24,7 +24,8 @@ Fleet mapping:
 Shift length = driving + service + idle waiting (+ the ArbZG break when
 `solver_config.enforce_arbzg_breaks`), and it is OPTIMIZED: exceeding the limit is
 penalized in the objective, not merely reported. The vehicle leaves the depot at
-t=0, so time windows are measured from shift start.
+a configurable departure offset from a shared planning epoch; customer windows
+remain relative to that epoch. Shift duration excludes the pre-departure interval.
 """
 
 from __future__ import annotations
