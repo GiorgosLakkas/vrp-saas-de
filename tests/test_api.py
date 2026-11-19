@@ -83,7 +83,7 @@ def _offline(monkeypatch):
     app.dependency_overrides.clear()
 
 
-def simulate_route(req: dict, dur, nodes: list[int], enforce_breaks: bool) -> tuple[float, float, float]:
+def simulate_route(req: dict, dur, nodes: list[int], enforce_breaks: bool, departure: float = 0.0) -> tuple[float, float, float]:
     """Independent event-by-event clock, intentionally not the solver's
     analytical work-clock / inverse mapping implementation."""
     orders = req["orders"]
@@ -113,8 +113,8 @@ def simulate_route(req: dict, dur, nodes: list[int], enforce_breaks: bool) -> tu
         order = orders[b - 1]
         hi = order.get("latest_seconds")
         if hi is not None:
-            violation += max(0.0, clock - hi)
-        advance(0.0, opening=float(order.get("earliest_seconds") or 0.0))
+            violation += max(0.0, departure + clock - hi)
+        advance(0.0, opening=float(order.get("earliest_seconds") or 0.0) - departure)
         advance(float(order["service_seconds"]))
     return work, clock, violation
 
@@ -139,7 +139,9 @@ def verify_solution(req: dict, body: dict, *, expect_all_served: bool = True) ->
         km = sum(dist[a, b] for a, b in zip(nodes[:-1], nodes[1:])) / 1000.0
         load = sum(orders[s]["demand"] for s in route["stop_ids"])
         enforce = req.get("solver_config", {}).get("enforce_arbzg_breaks", False)
-        _, shift, _ = simulate_route(req, dur, nodes, enforce)
+        departure = route.get('depot_departure_seconds', 0.0)
+        _, shift, _ = simulate_route(req, dur, nodes, enforce, departure)
+        assert route.get('depot_return_seconds', departure + shift) == pytest.approx(departure + shift)
 
         assert route["total_distance_km"] == pytest.approx(km, rel=1e-9, abs=1e-9)
         assert route["total_load"] == pytest.approx(load)
@@ -163,7 +165,7 @@ def verify_solution(req: dict, body: dict, *, expect_all_served: bool = True) ->
 
 def total_time_window_violation(req: dict, ctx: dict) -> float:
     enforce = req.get("solver_config", {}).get("enforce_arbzg_breaks", False)
-    return sum(simulate_route(req, ctx["dur"], f["nodes"], enforce)[2] for f in ctx["facts"])
+    return sum(simulate_route(req, ctx["dur"], f["nodes"], enforce, f["route"].get("depot_departure_seconds", 0.0))[2] for f in ctx["facts"])
 
 
 # --------------------------------------------------------------------------
