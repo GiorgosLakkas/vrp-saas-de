@@ -15,15 +15,14 @@ Owns:
 
 Shift duration (what `route_durations` holds)
 ---------------------------------------------
-The vehicle leaves the depot at t = 0 and the shift ends when it is back:
+The vehicle leaves within the configured planning-day departure window; shift duration is elapsed time until return:
 
     work  = driving + customer service + idle waiting
     shift = work + mandatory break (only if `enforce_arbzg_breaks`)
 
 Waiting is counted: a vehicle arriving before `earliest_arrival` idles until it,
-i.e. `start_service = max(arrival, earliest_arrival)`. Because the departure is
-fixed at t = 0, windows are measured from shift start and no departure-time
-shifting is attempted. The German Working Hours Act (ArbZG) break rule: work
+Customer time windows and detailed timestamps share the planning epoch t=0;
+pre-departure time does not count as work. Default departure remains t=0. The German Working Hours Act (ArbZG) break rule: work
 above 6 h (21,600 s) adds a 30 min (1,800 s) break; above 9 h (32,400 s) the
 total break is 45 min (2,700 s). Modeled breaks interrupt the route timeline.
 They are estimates: safe stopping locations and interruptibility of service
