@@ -157,7 +157,8 @@ class SolverEngine:
         at most that many routes, each on a vehicle with its own capacity
         (larger vehicles take heavier routes). Without it any number of routes of
         capacity `vehicle_capacity` is allowed. With more vehicles than customers
-        only the largest `n` vehicles can ever be used and the rest are ignored."""
+        only the largest `n` vehicles are retained in uniform-shift mode.
+        Explicit `route_shift_limits` preserve every capacity/shift pair."""
         self.config = config or EngineConfig()
         if time_budget_seconds is not None:
             self.config.time_budget_seconds = float(time_budget_seconds)
