@@ -216,8 +216,8 @@ def _cost_benefit_kernel(
             s = _shift_seconds(w, enforce)
             route_shift[r] = s
             route_tw[r] = t
-            if s > max_shift:
-                route_exc[r] = s - max_shift
+            if s > max_shift[r]:
+                route_exc[r] = s - max_shift[r]
 
     # S_i: bridge predecessor -> successor over customer i (and, when exact, the
     # shift seconds that removal saves).
@@ -272,7 +272,7 @@ def _cost_benefit_kernel(
                     w, t = _route_duration_and_tw_violation_njit(
                         tmp[:n], dur, service, earliest, latest, has_tw)
                     s = _shift_seconds(w, enforce)
-                    ex = s - max_shift if s > max_shift else 0.0
+                    ex = s - max_shift[r] if s > max_shift[r] else 0.0
                     if ex > route_exc[r] + 1e-9 or t > route_tw[r] + 1e-9:
                         continue
                     best_time = s - route_shift[r]
@@ -296,12 +296,12 @@ def precompute_cost_benefit(state: SolverState) -> CostBenefit:
     offsets = np.zeros(len(routes) + 1, dtype=np.int64)
     np.cumsum(lengths, out=offsets[1:])
 
-    guarded = state.max_shift_duration < NO_SHIFT_LIMIT_S
+    guarded = bool(np.any(state.shift_limits() < NO_SHIFT_LIMIT_S))
     exact = bool(guarded or state.has_time_windows)
     out = _cost_benefit_kernel(
         flat, offsets, state.distance_matrix, state.duration_matrix, state.service_times,
         state.earliest_arrival, state.latest_arrival, state.has_time_windows,
-        float(state.max_shift_duration), state.enforce_arbzg_breaks, exact, state.n + 1,
+        state.shift_limits(), state.enforce_arbzg_breaks, exact, state.n + 1,
     )
     route_of, savings, ins_cost, ins_pos, rem_time, ins_time, route_shift = out
     customers = flat[flat != DEPOT]
@@ -433,7 +433,7 @@ def _build_model(
     row_lower = np.concatenate([np.zeros(m), np.full(3 * num_routes + n_slack, -inf)])
     row_upper_parts = [np.zeros(m), caps - load, np.full(2 * num_routes, float(a_param))]
     if guarded:
-        row_upper_parts.append(state.max_shift_duration - cb.route_shift)
+        row_upper_parts.append(state.shift_limits() - cb.route_shift)
     row_upper = np.concatenate(row_upper_parts)
 
     lp = highspy.HighsLp()
@@ -506,7 +506,7 @@ def _greedy_warm_start(
                         continue  # unsafe insertion (shift / time windows)
                     if cb.guarded and (
                         added_time[t] + cb.insertion_time[i, t]
-                        > state.max_shift_duration - cb.route_shift[t] + _TOL
+                        > state.shift_limit_of(t) - cb.route_shift[t] + _TOL
                     ):
                         continue
                     key = (c_it - cb.savings[i]) / min(d_i, need)
@@ -535,7 +535,7 @@ def _greedy_warm_start(
         for i, t in moved:
             lhs[t] += cb.insertion_time[i, t]
             lhs[cb.route_of[i]] -= cb.removal_time[i]
-        rhs = state.max_shift_duration - cb.route_shift
+        rhs = state.shift_limits() - cb.route_shift
         col[model.slack_start : model.slack_start + num_routes] = np.maximum(0.0, lhs - rhs)
     return col
 
