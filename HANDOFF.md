@@ -100,7 +100,9 @@ mutation reverted before the next:
   but a MIP with a wall-clock time limit is not deterministic in principle, so this is not a
   proof of determinism, only an absence of observed flakiness so far.
 
-## Known limitations to keep stating honestly
+## Historical limitations at the end of the commercial-constraints round
+
+See Sprint 9A/9B at the end of this file for superseding changes.
 - Departure fixed at t=0: windows are relative to shift start, no optimal-departure shifting.
 - The ArbZG break lengthens the shift only; it does not delay stop arrival times / time windows.
 - One shift limit for all routes (min over vehicles).
@@ -297,3 +299,25 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   solver are heuristic, so feasibility is not guaranteed even when a feasible
   solution exists. Overflow still uses the shortest shift; breaks still only
   extend total shift duration.
+
+
+## Sprint 9B — shared break-aware timeline (review candidate)
+
+- Base: Sprint 9A merge `42ac77d26d21f52af5af5bf1e87cd17b31e047ca`.
+- The opt-in working-time model now propagates breaks into arrival/departure times,
+  shift totals, construction, both optimization phases and manual evaluation.
+- Policy: 30 min at 6 h cumulative work, +15 min at 9 h, then +15 min every
+  further 6 h if work continues. Waiting can overlap a modeled pause; remaining
+  waiting counts as work. Time windows continue to constrain arrival.
+- Routes expose `break_events` and `break_events_truncated`; DE/EN manifests
+  and CSV export show planned intervals. Re-optimize historical runs to get
+  an updated schedule. The shift-start display remains a frontend offset.
+- Numba metric-only path does not allocate detail arrays; no-window local-search
+  work deltas remain O(1). CI and runtime benchmarking still need verification.
+- References: §4 ArbZG and Regulation (EC) 561/2006 (distinct requirements).
+  The implementation assumes interruptible travel/service and a safe break
+  location. It does not validate parking, actual eligible rest, maximum daily
+  work, driving limits or daily/weekly rest. Do not claim legal compliance.
+- Next: departure-time optimization (9C), partial heterogeneous overflow (9D),
+  independent benchmark/performance checks and live OSRM integration (9E).
+  Authentication, multi-tenancy and production deployment remain out of scope.
