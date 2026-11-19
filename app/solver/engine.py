@@ -147,6 +147,8 @@ class SolverEngine:
         duration_penalty_weight: Optional[float] = None,
         route_capacities: Optional[Sequence[float]] = None,
         route_shift_limits: Optional[Sequence[float]] = None,
+        departure_min: float = 0.0,
+        departure_max: float = 0.0,
     ) -> None:
         """`penalty_weight` / `duration_penalty_weight` = None (default) scale
         the capacity / shift-excess penalties to the instance
@@ -168,6 +170,8 @@ class SolverEngine:
         self._service_times = service_times
         self._vehicle_capacity = vehicle_capacity
         self._max_shift_duration = max_shift_duration
+        self._departure_min = departure_min
+        self._departure_max = departure_max
         self._earliest = earliest_arrival
         self._latest = latest_arrival
         self._penalty_weight = (
@@ -215,6 +219,7 @@ class SolverEngine:
             duration_penalty_weight=self._duration_penalty_weight,
             route_capacities=self._route_capacities,
             route_shift_limits=self._route_shift_limits,
+            departure_min=self._departure_min, departure_max=self._departure_max,
             enforce_arbzg_breaks=self.config.enforce_arbzg_breaks,
         )
         return state.build_initial_solution(self.config.initial_method)

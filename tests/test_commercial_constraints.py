@@ -958,3 +958,122 @@ def test_manual_route_reports_lateness_created_by_break(client):
     body = response.json()
     assert not body["feasible"]
     assert body["routes"][0]["stops_detail"][1]["late_seconds"] == pytest.approx(1740.)
+
+
+# ==========================================================================
+# Sprint 9C: bounded departure-time search
+# ==========================================================================
+
+
+def test_departure_search_eliminates_waiting_without_changing_customer_windows():
+    d = uniform(3, 100.)
+    kw = dict(earliest_arrival=np.array([0., 3600., 0.]),
+              latest_arrival=np.array([INF, 4000., 4100.]),
+              routes=[[0, 1, 2, 0]])
+    args = (d, d, np.array([0., 1., 1.]), np.array([0., 100., 100.]), 10., 600.)
+    fixed = SolverState(*args, **kw)
+    assert not fixed.is_feasible()
+    flexible = SolverState(*args, departure_min=0., departure_max=4000., **kw)
+    assert flexible.is_feasible()
+    assert flexible.route_departures == pytest.approx([3500.])
+    assert flexible.route_durations == pytest.approx([500.])
+    assert flexible.total_time_window_violation == 0.
+    clone = flexible.copy()
+    assert clone.route_departures == flexible.route_departures
+    assert clone.departure_max == 4000.
+
+
+def test_departure_is_not_delayed_past_the_arrival_deadline():
+    d = uniform(2, 100.)
+    state = SolverState(d, d, np.array([0., 1.]), np.zeros(2), 10., 600.,
+                        earliest_arrival=np.array([0., 0.]),
+                        latest_arrival=np.array([INF, 150.]),
+                        routes=[[0, 1, 0]], departure_min=0., departure_max=3600.)
+    assert state.is_feasible()
+    assert state.route_departures == [0.]
+
+
+def test_positive_fixed_departure_keeps_elapsed_shift_and_offsets_breaks():
+    d = uniform(2, 100.)
+    state = SolverState(d, d, np.array([0., 1.]), np.array([0., 22000.]),
+                        10., 1e9, routes=[[0, 1, 0]],
+                        enforce_arbzg_breaks=True,
+                        departure_min=3600., departure_max=3600.)
+    assert state.route_departures == [3600.]
+    assert state.route_work_seconds == pytest.approx([22200.])
+    assert state.route_durations == pytest.approx([24000.])
+
+
+def test_mip_insertion_reschedules_departure_before_rejecting_shift():
+    d = uniform(3, 100.)
+    args = (d, d, np.array([0., 1., 1.]), np.zeros(3), 10., 350.)
+    kw = dict(earliest_arrival=np.array([0., 3600., 3600.]),
+              latest_arrival=np.array([INF, 4000., 4000.]),
+              routes=[[0, 1, 0], [0, 2, 0]])
+    fixed = SolverState(*args, **kw)
+    flexible = SolverState(*args, departure_max=4000., **kw)
+    assert not fixed.is_feasible()
+    assert flexible.is_feasible()
+    cb = precompute_cost_benefit(flexible)
+    assert np.isfinite(cb.insertion_cost[2, 0])
+    assert cb.insertion_time[2, 0] == pytest.approx(100.)
+
+
+@pytest.mark.parametrize("bounds", [(-1., 0.), (3600., 0.), (0., 90000.)])
+def test_api_rejects_invalid_departure_windows(client, bounds):
+    req = munich_request(n=1, seed=3, n_vehicles=1, capacity=100.)
+    req["solver_config"].update(earliest_departure_seconds=bounds[0],
+                                latest_departure_seconds=bounds[1])
+    response = client.post(URL, json=req)
+    assert response.status_code == 422
+
+
+def test_api_departure_optimization_and_manual_evaluation_agree(client):
+    req = munich_request(n=1, seed=3, n_vehicles=1, capacity=100., max_iterations=20)
+    dur, _ = matrices_for(req)
+    order = req["orders"][0]
+    order["earliest_seconds"] = 3600. + float(dur[0, 1])
+    order["latest_seconds"] = order["earliest_seconds"] + 60.
+    expected = float(dur[0, 1] + dur[1, 0]) + order["service_seconds"]
+    req["vehicles"][0]["max_shift_seconds"] = expected + 60.
+    fixed = client.post(URL, json=req)
+    assert fixed.status_code == 200
+    assert not fixed.json()["feasible"]
+    req["solver_config"].update(earliest_departure_seconds=0.,
+                                latest_departure_seconds=3600.)
+    response = client.post(URL, json=req)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["feasible"]
+    verify_solution(req, body)
+    route = body["routes"][0]
+    assert route["depot_departure_seconds"] == pytest.approx(3600.)
+    assert route["depot_return_seconds"] == pytest.approx(3600. + expected)
+    assert route["waiting_seconds"] == pytest.approx(0., abs=1e-6)
+    assert route["stops_detail"][0]["arrival_seconds"] == pytest.approx(order["earliest_seconds"])
+    edited = client.post("/api/v1/evaluate-routes", json={
+        "scenario": req,
+        "routes": [{"vehicle_id": route["vehicle_id"], "stop_ids": route["stop_ids"]}],
+    })
+    assert edited.status_code == 200, edited.text
+    manual = edited.json()["routes"][0]
+    for key in ("depot_departure_seconds", "depot_return_seconds", "break_events",
+                "stops_detail", "total_duration_seconds"):
+        assert manual[key] == route[key]
+
+
+def test_api_break_events_use_shared_planning_epoch(client):
+    req = munich_request(n=1, seed=3, n_vehicles=1, capacity=100., max_iterations=20)
+    _order_service_for_work(req, 34000.)
+    req["solver_config"].update(enforce_arbzg_breaks=True,
+                                earliest_departure_seconds=1800.,
+                                latest_departure_seconds=1800.)
+    response = client.post(URL, json=req)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    verify_solution(req, body)
+    route = body["routes"][0]
+    assert route["depot_departure_seconds"] == 1800.
+    assert route["total_duration_seconds"] == pytest.approx(36700.)
+    assert route["depot_return_seconds"] == pytest.approx(38500.)
+    assert [event["start_seconds"] for event in route["break_events"]] == [23400., 36000.]

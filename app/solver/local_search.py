@@ -49,7 +49,7 @@ from numba import njit
 
 from app.solver.state import (
     SolverState,
-    _route_schedule_njit,
+    _best_route_schedule_njit,
     _shift_seconds,
 )
 
@@ -155,10 +155,11 @@ def _blocked(promises, a, b, cost, o1a, o1b, o2a, o2b, o3a, o3b, o4a, o4b):
 
 
 @njit(cache=True, nogil=True)
-def _work_tw(seq, n, dur, service, earliest, latest, enforce):
+def _work_tw(seq, n, dur, service, earliest, latest, enforce, departure_min, departure_max, limit, tww, dpw):
     # Reuses the exact kernel SolverState.evaluate() uses, so the delta
     # semantics (waiting, lateness) can never drift from the real objective.
-    _, shift, tw = _route_schedule_njit(seq[:n], dur, service, earliest, latest, True, enforce)
+    _, shift, tw, _ = _best_route_schedule_njit(seq[:n], dur, service, earliest, latest, True, enforce,
+                                                departure_min, departure_max, limit, tww, dpw)
     return shift, tw
 
 
@@ -215,15 +216,17 @@ def _route_loads(buf, lens, demands):
 
 
 @njit(cache=True, nogil=True)
-def _route_metrics(buf, lens, dur, service, earliest, latest, has_tw, max_shift, enforce):
+def _route_metrics(buf, lens, dur, service, earliest, latest, has_tw, max_shift, enforce,
+                   departure_min, departure_max, tww, dpw):
     """Per route: work seconds, time-window violation, shift excess."""
     num_routes = lens.shape[0]
     work = np.zeros(num_routes, dtype=np.float64)
     tws = np.zeros(num_routes, dtype=np.float64)
     exc = np.zeros(num_routes, dtype=np.float64)
     for r in range(num_routes):
-        w, shift, t = _route_schedule_njit(
-            buf[r, : lens[r]], dur, service, earliest, latest, has_tw, enforce)
+        w, shift, t, _ = _best_route_schedule_njit(
+            buf[r, : lens[r]], dur, service, earliest, latest, has_tw, enforce,
+            departure_min, departure_max, max_shift[r], tww, dpw)
         work[r] = w
         tws[r] = t
         exc[r] = _excess(shift, max_shift[r])
@@ -234,7 +237,7 @@ def _route_metrics(buf, lens, dur, service, earliest, latest, has_tw, max_shift,
 def _scan_relocation(
     buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
     earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
-    pw, tww, dpw, cur_cost, bound, tmp1, tmp2,
+    pw, tww, dpw, cur_cost, bound, tmp1, tmp2, departure_min, departure_max,
 ):
     """Best single-customer relocation (same or different route, empty slots
     included). Returns (delta, r1, i, r2, j): move customer buf[r1, i] so it
@@ -293,8 +296,8 @@ def _scan_relocation(
                                 continue
                             n1 = _copy_without(buf, r1, len1, i, tmp1)
                             n2 = _copy_with_insert(buf, r2, len2, j, c, tmp2)
-                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest, enforce)
-                            wk2, tw2 = _work_tw(tmp2, n2, dur, service, earliest, latest, enforce)
+                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r1], tww, dpw)
+                            wk2, tw2 = _work_tw(tmp2, n2, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r2], tww, dpw)
                             delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
                             if use_dur:
                                 delta += dpw * (
@@ -336,7 +339,7 @@ def _scan_relocation(
                             if delta - tww * route_tw[r1] - dpw * route_exc[r1] >= best:
                                 continue
                             n1 = _copy_relocated_intra(buf, r1, len1, i, j, c, tmp1)
-                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest, enforce)
+                            wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r1], tww, dpw)
                             delta += tww * (tw1 - route_tw[r1])
                             if use_dur:
                                 delta += dpw * (_excess(wk1, max_shift[r1]) - route_exc[r1])
@@ -364,7 +367,7 @@ def _scan_relocation(
 def _scan_swap(
     buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
     earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
-    pw, tww, dpw, cur_cost, bound, tmp1, tmp2,
+    pw, tww, dpw, cur_cost, bound, tmp1, tmp2, departure_min, departure_max,
 ):
     """Best exchange of two customers (same or different routes).
     Returns (delta, r1, p1, r2, p2)."""
@@ -419,7 +422,7 @@ def _scan_swap(
                             _copy_route(buf, r1, len1, tmp1)
                             tmp1[p1] = c2
                             tmp1[p2] = c1
-                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest, enforce)
+                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r1], tww, dpw)
                             delta += tww * (tw1 - route_tw[r1])
                             if use_dur:
                                 delta += dpw * (_excess(wk1, max_shift[r1]) - route_exc[r1])
@@ -431,8 +434,8 @@ def _scan_swap(
                             tmp1[p1] = c2
                             _copy_route(buf, r2, len2, tmp2)
                             tmp2[p2] = c1
-                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest, enforce)
-                            wk2, tw2 = _work_tw(tmp2, len2, dur, service, earliest, latest, enforce)
+                            wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r1], tww, dpw)
+                            wk2, tw2 = _work_tw(tmp2, len2, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r2], tww, dpw)
                             delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
                             if use_dur:
                                 delta += dpw * (
@@ -481,7 +484,7 @@ def _scan_swap(
 def _scan_2opt(
     buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
     earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
-    pw, tww, dpw, cur_cost, bound, tmp1, tmp2,
+    pw, tww, dpw, cur_cost, bound, tmp1, tmp2, departure_min, departure_max,
 ):
     """Best intra-route 2-opt: break edges (a, a+1) and (b, b+1), reverse the
     segment a+1..b. Returns (delta, r, a, r, b).
@@ -528,7 +531,7 @@ def _scan_2opt(
                         tmp1[hi] = tmp
                         lo += 1
                         hi -= 1
-                    wk1, tw1 = _work_tw(tmp1, length, dur, service, earliest, latest, enforce)
+                    wk1, tw1 = _work_tw(tmp1, length, dur, service, earliest, latest, enforce, departure_min, departure_max, max_shift[r], tww, dpw)
                     delta += tww * (tw1 - route_tw[r])
                     if use_dur:
                         delta += dpw * (_excess(wk1, max_shift[r]) - route_exc[r])
@@ -561,6 +564,7 @@ def _scan_2opt(
 def scan_best_move(
     buf, lens, dist, dur, demands, service, earliest, latest, has_tw,
     promises, caps, max_shift, enforce, pw, tww, dpw, cur_cost, tmp1, tmp2,
+    departure_min=0.0, departure_max=0.0,
 ):
     """Scan the whole relocation, swap and 2-opt neighborhoods and return the
     single best strictly-improving, non-tabu move as
@@ -574,7 +578,8 @@ def scan_best_move(
     use_dur = np.any(shift_limits < 1.0e8)
     loads = _route_loads(buf, lens, demands)
     route_work, route_tw, route_exc = _route_metrics(
-        buf, lens, dur, service, earliest, latest, has_tw, shift_limits, enforce)
+        buf, lens, dur, service, earliest, latest, has_tw, shift_limits, enforce,
+        departure_min, departure_max, tww, dpw)
     best = -1e-9
     op = 0
     o_r1 = -1
@@ -585,7 +590,7 @@ def scan_best_move(
     d, r1, i1, r2, i2 = _scan_relocation(
         buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
         earliest, latest, has_tw, promises, caps, shift_limits, use_dur, enforce,
-        pw, tww, dpw, cur_cost, best, tmp1, tmp2)
+        pw, tww, dpw, cur_cost, best, tmp1, tmp2, departure_min, departure_max)
     if r1 >= 0:
         best = d
         op = 1
@@ -597,7 +602,7 @@ def scan_best_move(
     d, r1, i1, r2, i2 = _scan_swap(
         buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
         earliest, latest, has_tw, promises, caps, shift_limits, use_dur, enforce,
-        pw, tww, dpw, cur_cost, best, tmp1, tmp2)
+        pw, tww, dpw, cur_cost, best, tmp1, tmp2, departure_min, departure_max)
     if r1 >= 0:
         best = d
         op = 2
@@ -609,7 +614,7 @@ def scan_best_move(
     d, r1, i1, r2, i2 = _scan_2opt(
         buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
         earliest, latest, has_tw, promises, caps, shift_limits, use_dur, enforce,
-        pw, tww, dpw, cur_cost, best, tmp1, tmp2)
+        pw, tww, dpw, cur_cost, best, tmp1, tmp2, departure_min, departure_max)
     if r1 >= 0:
         best = d
         op = 3
@@ -745,6 +750,7 @@ def local_search_step(
         state.enforce_arbzg_breaks, state.penalty_weight, state.tw_penalty_weight,
         state.duration_penalty_weight, float(current_cost),
         np.zeros(scratch, dtype=np.int64), np.zeros(scratch, dtype=np.int64),
+        state.departure_min, state.departure_max,
     )
     if op == OP_NONE:
         return None

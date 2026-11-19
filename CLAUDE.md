@@ -251,6 +251,13 @@ Keep this separation strict:
     fallback remains, with a warning when shifts differ. `enforce_arbzg_breaks`
     remains a solver-wide `solver_config` flag.
   - `time_limit_seconds` bounds the whole request.
-  - **Known limitation, keep stating it**: departure is fixed at `t = 0`
-    for every route — all time windows are relative to shift start, there
-    is no optimal-departure-time search.
+  - Sprint 9C: shared planning-day `earliest_departure_seconds` and
+    `latest_departure_seconds` (both default 0, bounds 0..86400). Each route
+    independently searches that interval with the shared Numba scheduler.
+    Customer windows and stop/break timestamps are relative to the planning
+    epoch, not the selected departure. Shift duration excludes pre-departure
+    idle time. Candidate selection minimizes existing weighted shift/lateness
+    penalties; ties minimize elapsed shift, then prefer the earlier departure.
+    The search is bounded and heuristic, not a proof of continuous optimality.
+    Vehicle-specific departure windows and calendar/timezone semantics remain
+    future work. No-window/fixed-departure requests retain a fast path.

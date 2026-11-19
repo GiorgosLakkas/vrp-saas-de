@@ -60,7 +60,7 @@ from app.solver.state import (
     DEPOT,
     NO_SHIFT_LIMIT_S,
     SolverState,
-    _route_schedule_njit,
+    _best_route_schedule_njit,
 )
 
 _TOL = 1e-6
@@ -184,7 +184,7 @@ class CostBenefit:
 @njit(cache=True, nogil=True)
 def _cost_benefit_kernel(
     flat, offsets, dist, dur, service, earliest, latest, has_tw, max_shift, enforce,
-    exact, n_nodes,
+    exact, n_nodes, departure_min, departure_max, tww, dpw,
 ):
     num_routes = offsets.shape[0] - 1
     max_len = 0
@@ -210,8 +210,9 @@ def _cost_benefit_kernel(
             length = offsets[r + 1] - start
             for k in range(length):
                 tmp[k] = flat[start + k]
-            w, s, t = _route_schedule_njit(
-                tmp[:length], dur, service, earliest, latest, has_tw, enforce)
+            w, s, t, _ = _best_route_schedule_njit(
+                tmp[:length], dur, service, earliest, latest, has_tw, enforce,
+                    departure_min, departure_max, max_shift[r], tww, dpw)
             route_shift[r] = s
             route_tw[r] = t
             if s > max_shift[r]:
@@ -236,8 +237,9 @@ def _cost_benefit_kernel(
                     if q != k - start:
                         tmp[n] = flat[start + q]
                         n += 1
-                w, s, t = _route_schedule_njit(
-                    tmp[:n], dur, service, earliest, latest, has_tw, enforce)
+                w, s, t, _ = _best_route_schedule_njit(
+                    tmp[:n], dur, service, earliest, latest, has_tw, enforce,
+                    departure_min, departure_max, max_shift[r], tww, dpw)
                 removal_time[i] = route_shift[r] - s
 
     # C_{i,r} / pos_{i,r}: cheapest SAFE edge (a, b) of route r to splice i into.
@@ -267,8 +269,9 @@ def _cost_benefit_kernel(
                         if start + q == k:
                             tmp[n] = i
                             n += 1
-                    w, s, t = _route_schedule_njit(
-                        tmp[:n], dur, service, earliest, latest, has_tw, enforce)
+                    w, s, t, _ = _best_route_schedule_njit(
+                        tmp[:n], dur, service, earliest, latest, has_tw, enforce,
+                    departure_min, departure_max, max_shift[r], tww, dpw)
                     ex = s - max_shift[r] if s > max_shift[r] else 0.0
                     if ex > route_exc[r] + 1e-9 or t > route_tw[r] + 1e-9:
                         continue
@@ -299,6 +302,7 @@ def precompute_cost_benefit(state: SolverState) -> CostBenefit:
         flat, offsets, state.distance_matrix, state.duration_matrix, state.service_times,
         state.earliest_arrival, state.latest_arrival, state.has_time_windows,
         state.shift_limits(), state.enforce_arbzg_breaks, exact, state.n + 1,
+        state.departure_min, state.departure_max, state.tw_penalty_weight, state.duration_penalty_weight,
     )
     route_of, savings, ins_cost, ins_pos, rem_time, ins_time, route_shift = out
     customers = flat[flat != DEPOT]
