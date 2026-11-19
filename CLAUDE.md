@@ -102,13 +102,19 @@ actively repairs `max_shift_duration` violations, not just capacity ones.
   assume `state.vehicle_capacity` applies to every slot once
   `route_capacities` is set (it is only the *largest* vehicle's capacity,
   kept for the few call sites that legitimately want one number).
-- `state.canonicalize_routes()` relabels routes so heavier loads sit on
+- For uniform shifts, `state.canonicalize_routes()` relabels routes so heavier loads sit on
   larger-capacity slots (empty routes last). It is cost-neutral for
   distance/shift/time-windows and never increases capacity excess, but it
   is an optimization/placement heuristic, not a feasibility requirement —
   every scan and the Phase 2 MIP must already respect whatever capacity is
   assigned to whatever slot without relying on canonical order. Call it
   after any move that can change route membership in fixed-fleet mode.
+- Sprint 9: `route_shift_limits` optionally pairs each vehicle capacity with a
+  shift limit, sorted together by descending capacity (stable ties). Use
+  `state.shift_limits()` / `state.shift_limit_of(slot)` for state, scans and MIP.
+  Mixed shifts disable load-only canonicalization: it could create violations.
+  Construction matches intact routes to compatible slots, then uses best-effort
+  placement for unmatched routes. This is a heuristic, not a feasibility proof.
 - **Known limitation, keep stating it**: when total demand exceeds total
   fleet capacity, the engine falls back to the old flexible-fleet behavior
   (plan for the smallest vehicle, overflow becomes `UNASSIGNED` with a
@@ -232,10 +238,10 @@ Keep this separation strict:
     vehicle's capacity and the excess orders come back `UNASSIGNED` with a
     "exceeds total fleet capacity" warning. This is a known, intentionally
     simple fallback — it does not attempt a partial heterogeneous packing.
-  - `max_shift_seconds` is taken as the **minimum across all vehicles** (one
-    shift limit applies solver-wide); a warning is added if vehicles
-    actually differ. `enforce_arbzg_breaks` is a solver-wide
-    `solver_config` flag, not per-vehicle.
+  - In fixed fleets, each slot has its own `max_shift_seconds` (unset means
+    no shift limit). In overflow mode, the conservative shortest-limit
+    fallback remains, with a warning when shifts differ. `enforce_arbzg_breaks`
+    remains a solver-wide `solver_config` flag.
   - `time_limit_seconds` bounds the whole request.
   - **Known limitation, keep stating it**: departure is fixed at `t = 0`
     for every route — all time windows are relative to shift start, there
