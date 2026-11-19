@@ -225,7 +225,7 @@ def _route_metrics(buf, lens, dur, service, earliest, latest, has_tw, max_shift,
             buf[r, : lens[r]], dur, service, earliest, latest, has_tw)
         work[r] = w
         tws[r] = t
-        exc[r] = _shift_excess(w, enforce, max_shift)
+        exc[r] = _shift_excess(w, enforce, max_shift[r])
     return work, tws, exc
 
 
@@ -297,15 +297,15 @@ def _scan_relocation(
                             delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
                             if use_dur:
                                 delta += dpw * (
-                                    _shift_excess(wk1, enforce, max_shift)
-                                    + _shift_excess(wk2, enforce, max_shift)
+                                    _shift_excess(wk1, enforce, max_shift[r1])
+                                    + _shift_excess(wk2, enforce, max_shift[r2])
                                     - route_exc[r1] - route_exc[r2])
                         elif use_dur:
                             w1n = w1 + remove_dt - sc
                             w2n = w2 + dur[u, c] + dur[c, v] - t_uv + sc
                             delta += dpw * (
-                                _shift_excess(w1n, enforce, max_shift)
-                                + _shift_excess(w2n, enforce, max_shift)
+                                _shift_excess(w1n, enforce, max_shift[r1])
+                                + _shift_excess(w2n, enforce, max_shift[r2])
                                 - route_exc[r1] - route_exc[r2])
                         if delta >= best:
                             continue
@@ -338,10 +338,10 @@ def _scan_relocation(
                             wk1, tw1 = _work_tw(tmp1, n1, dur, service, earliest, latest)
                             delta += tww * (tw1 - route_tw[r1])
                             if use_dur:
-                                delta += dpw * (_shift_excess(wk1, enforce, max_shift) - route_exc[r1])
+                                delta += dpw * (_shift_excess(wk1, enforce, max_shift[r1]) - route_exc[r1])
                         elif use_dur:
                             w1n = w1 + remove_dt + dur[u, c] + dur[c, v] - dur[u, v]
-                            delta += dpw * (_shift_excess(w1n, enforce, max_shift) - route_exc[r1])
+                            delta += dpw * (_shift_excess(w1n, enforce, max_shift[r1]) - route_exc[r1])
                         if delta >= best:
                             continue
                         cand = cur_cost + delta
@@ -421,7 +421,7 @@ def _scan_swap(
                             wk1, tw1 = _work_tw(tmp1, len1, dur, service, earliest, latest)
                             delta += tww * (tw1 - route_tw[r1])
                             if use_dur:
-                                delta += dpw * (_shift_excess(wk1, enforce, max_shift) - route_exc[r1])
+                                delta += dpw * (_shift_excess(wk1, enforce, max_shift[r1]) - route_exc[r1])
                         else:
                             if delta - tww * (route_tw[r1] + route_tw[r2]) \
                                     - dpw * (route_exc[r1] + route_exc[r2]) >= best:
@@ -435,19 +435,19 @@ def _scan_swap(
                             delta += tww * (tw1 + tw2 - route_tw[r1] - route_tw[r2])
                             if use_dur:
                                 delta += dpw * (
-                                    _shift_excess(wk1, enforce, max_shift)
-                                    + _shift_excess(wk2, enforce, max_shift)
+                                    _shift_excess(wk1, enforce, max_shift[r1])
+                                    + _shift_excess(wk2, enforce, max_shift[r2])
                                     - route_exc[r1] - route_exc[r2])
                     elif use_dur:
                         if r1 == r2:
-                            delta += dpw * (_shift_excess(w1 + dt, enforce, max_shift) - route_exc[r1])
+                            delta += dpw * (_shift_excess(w1 + dt, enforce, max_shift[r1]) - route_exc[r1])
                         else:
                             # time-only part of the exchange for each route (non-adjacent form)
                             t1 = dur[a1, c2] + dur[c2, b1] - dur[a1, c1] - dur[c1, b1]
                             t2 = dur[a2, c1] + dur[c1, b2] - dur[a2, c2] - dur[c2, b2]
                             delta += dpw * (
-                                _shift_excess(w1 + t1 + sc2 - sc1, enforce, max_shift)
-                                + _shift_excess(w2 + t2 + sc1 - sc2, enforce, max_shift)
+                                _shift_excess(w1 + t1 + sc2 - sc1, enforce, max_shift[r1])
+                                + _shift_excess(w2 + t2 + sc1 - sc2, enforce, max_shift[r2])
                                 - route_exc[r1] - route_exc[r2])
                     if delta >= best:
                         continue
@@ -530,11 +530,11 @@ def _scan_2opt(
                     wk1, tw1 = _work_tw(tmp1, length, dur, service, earliest, latest)
                     delta += tww * (tw1 - route_tw[r])
                     if use_dur:
-                        delta += dpw * (_shift_excess(wk1, enforce, max_shift) - route_exc[r])
+                        delta += dpw * (_shift_excess(wk1, enforce, max_shift[r]) - route_exc[r])
                 elif use_dur:
                     dt = dur[ra, rb] + dur[ra1, rb1] + (tbwd[b] - tbwd[a + 1]) \
                         - dur[ra, ra1] - dur[rb, rb1] - (tfwd[b] - tfwd[a + 1])
-                    delta += dpw * (_shift_excess(w + dt, enforce, max_shift) - route_exc[r])
+                    delta += dpw * (_shift_excess(w + dt, enforce, max_shift[r]) - route_exc[r])
                 if delta >= best:
                     continue
                 cand = cur_cost + delta
@@ -566,10 +566,14 @@ def scan_best_move(
     (op_type, r1, idx1, r2, idx2, delta_cost); op_type == OP_NONE if none.
 
     `caps` holds the (gamma-relaxed) capacity of each route slot."""
-    use_dur = max_shift < 1.0e8
+    # Accept the legacy scalar as well as an array of vehicle-slot limits.
+    shift_limits = np.asarray(max_shift).reshape(-1)
+    if shift_limits.size == 1:
+        shift_limits = np.full(lens.shape[0], shift_limits[0], dtype=np.float64)
+    use_dur = np.any(shift_limits < 1.0e8)
     loads = _route_loads(buf, lens, demands)
     route_work, route_tw, route_exc = _route_metrics(
-        buf, lens, dur, service, earliest, latest, has_tw, max_shift, enforce)
+        buf, lens, dur, service, earliest, latest, has_tw, shift_limits, enforce)
     best = -1e-9
     op = 0
     o_r1 = -1
@@ -579,7 +583,7 @@ def scan_best_move(
 
     d, r1, i1, r2, i2 = _scan_relocation(
         buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
-        earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+        earliest, latest, has_tw, promises, caps, shift_limits, use_dur, enforce,
         pw, tww, dpw, cur_cost, best, tmp1, tmp2)
     if r1 >= 0:
         best = d
@@ -591,7 +595,7 @@ def scan_best_move(
 
     d, r1, i1, r2, i2 = _scan_swap(
         buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
-        earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+        earliest, latest, has_tw, promises, caps, shift_limits, use_dur, enforce,
         pw, tww, dpw, cur_cost, best, tmp1, tmp2)
     if r1 >= 0:
         best = d
@@ -603,7 +607,7 @@ def scan_best_move(
 
     d, r1, i1, r2, i2 = _scan_2opt(
         buf, lens, loads, route_work, route_tw, route_exc, dist, dur, demands, service,
-        earliest, latest, has_tw, promises, caps, max_shift, use_dur, enforce,
+        earliest, latest, has_tw, promises, caps, shift_limits, use_dur, enforce,
         pw, tww, dpw, cur_cost, best, tmp1, tmp2)
     if r1 >= 0:
         best = d
@@ -736,7 +740,7 @@ def local_search_step(
         buf, lens,
         state.distance_matrix, state.duration_matrix, state.demands, state.service_times,
         state.earliest_arrival, state.latest_arrival, state.has_time_windows,
-        promises_matrix, state.effective_capacities(), state.max_shift_duration,
+        promises_matrix, state.effective_capacities(), state.shift_limits(),
         state.enforce_arbzg_breaks, state.penalty_weight, state.tw_penalty_weight,
         state.duration_penalty_weight, float(current_cost),
         np.zeros(scratch, dtype=np.int64), np.zeros(scratch, dtype=np.int64),
