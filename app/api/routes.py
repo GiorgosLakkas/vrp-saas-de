@@ -18,8 +18,8 @@ Fleet mapping:
   solver then plans freely for the smallest vehicle capacity (so every route fits
   any van), routes are matched largest-load to largest-capacity vehicle, and the
   extras are labelled "UNASSIGNED" with `feasible=false`.
-- One shift limit applies to every route: the shortest `max_shift_seconds` among
-  the vehicles that set one (a warning says so when they differ).
+- Fixed fleets use each vehicle's own shift limit. Overflow mode retains
+  the conservative shortest-limit fallback with a warning.
 
 Shift length = driving + service + idle waiting (+ the ArbZG break when
 `solver_config.enforce_arbzg_breaks`), and it is OPTIMIZED: exceeding the limit is
@@ -255,10 +255,15 @@ async def optimize(
 
     shifts = [v.max_shift_seconds for v in request.vehicles if v.max_shift_seconds is not None]
     max_shift = min(shifts) if shifts else NO_SHIFT_LIMIT_SECONDS
-    if shifts and (len(shifts) != len(request.vehicles) or len(set(shifts)) > 1):
+    slot_shifts = [
+        v.max_shift_seconds if v.max_shift_seconds is not None else NO_SHIFT_LIMIT_SECONDS
+        for v in vehicles_by_capacity
+    ]
+    mixed_shifts = len(set(slot_shifts)) > 1
+    route_shift_limits = slot_shifts if fixed_fleet and mixed_shifts else None
+    if not fixed_fleet and mixed_shifts:
         warnings.append(
-            f"Vehicles have different shift limits; every route is planned for the shortest "
-            f"({max_shift:g} s)."
+            f"Overflow planning uses the shortest vehicle shift limit ({max_shift:g} s)."
         )
 
     # -- solve (CPU-bound: keep it off the event loop) ---------------------
@@ -273,6 +278,7 @@ async def optimize(
         earliest_arrival=earliest,
         latest_arrival=latest,
         route_capacities=route_capacities,
+        route_shift_limits=route_shift_limits,
         config=EngineConfig(
             time_budget_seconds=max(0.1, remaining),
             max_iterations=cfg.max_iterations,
