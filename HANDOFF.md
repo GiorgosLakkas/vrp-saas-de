@@ -321,3 +321,26 @@ Feature branch: `feature/sprint9-advanced-optimization`.
 - Next: departure-time optimization (9C), partial heterogeneous overflow (9D),
   independent benchmark/performance checks and live OSRM integration (9E).
   Authentication, multi-tenancy and production deployment remain out of scope.
+
+
+## Sprint 9C — bounded departure-time optimization (review candidate)
+
+- Base: Sprint 9B merge `c5f05f9a3b86613769b4bf44b6cc54204fe1b4ea`.
+- Shared fleet departure bounds, in seconds relative to a planning epoch.
+  Each route chooses its own departure independently. Default 0..0 is
+  backwards-compatible. Customer arrival windows stay on the shared epoch.
+- Numba construction, objective evaluation, local scans and HiGHS precompute
+  choose the same schedule for a given route and slot. No-window moves retain
+  O(1) deltas; flexible time-window searches examine at most eight candidates.
+- Existing lateness/shift penalty weights guide candidate selection. Among
+  equal-penalty schedules, prefer shorter elapsed shifts and earlier departure.
+  Candidate bounds, grid and route-derived opening/deadline offsets are a
+  heuristic; global continuous-time optimality is not established.
+- API exposes depot departure and return timestamps; stops/breaks are offset
+  accordingly. Manual evaluation recomputes departure. DE/EN inputs and
+  manifests show departure/return. Profiles preserve numeric bounds. The
+  wall-clock planning-start control is still a display offset, not a calendar.
+- Remaining limitations: per-vehicle departure availability windows, calendar
+  dates/timezones, real break locations, partial heterogeneous overflow (9D),
+  live OSRM and performance benchmarking (9E). No paid infrastructure added.
+- CI must be checked before merge.
