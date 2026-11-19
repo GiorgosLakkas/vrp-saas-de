@@ -139,9 +139,23 @@ def verify_solution(req: dict, body: dict, *, expect_all_served: bool = True) ->
         km = sum(dist[a, b] for a, b in zip(nodes[:-1], nodes[1:])) / 1000.0
         load = sum(orders[s]["demand"] for s in route["stop_ids"])
         enforce = req.get("solver_config", {}).get("enforce_arbzg_breaks", False)
-        departure = route.get('depot_departure_seconds', 0.0)
+        departure = route["depot_departure_seconds"]
+        config = req.get("solver_config", {})
+        assert config.get("earliest_departure_seconds", 0.0) - 1e-6 <= departure
+        assert departure <= config.get("latest_departure_seconds", 0.0) + 1e-6
         _, shift, _ = simulate_route(req, dur, nodes, enforce, departure)
-        assert route.get('depot_return_seconds', departure + shift) == pytest.approx(departure + shift)
+        returned = route["depot_return_seconds"]
+        assert returned == pytest.approx(departure + shift, rel=1e-9, abs=1e-6)
+        previous = departure
+        for stop in route["stops_detail"]:
+            assert previous <= stop["arrival_seconds"] + 1e-6
+            assert stop["arrival_seconds"] <= stop["start_service_seconds"] + 1e-6
+            assert stop["start_service_seconds"] <= stop["departure_seconds"] + 1e-6
+            previous = stop["departure_seconds"]
+        assert previous <= returned + 1e-6
+        for event in route["break_events"]:
+            assert departure <= event["start_seconds"] <= event["end_seconds"] <= returned + 1e-6
+            assert event["end_seconds"] - event["start_seconds"] == pytest.approx(event["duration_seconds"])
 
         assert route["total_distance_km"] == pytest.approx(km, rel=1e-9, abs=1e-9)
         assert route["total_load"] == pytest.approx(load)
