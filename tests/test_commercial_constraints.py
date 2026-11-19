@@ -837,3 +837,124 @@ def test_api_uses_longer_shift_even_on_a_smaller_vehicle(client, long_shift):
     assert body["routes"][0]["vehicle_id"] == long["id"]
     assert body["routes"][0]["total_duration_seconds"] == pytest.approx(5000.)
 
+# ==========================================================================
+# Sprint 9B: break-aware timeline
+# ==========================================================================
+
+
+def test_break_delays_downstream_arrival_and_breaks_time_window():
+    from app.solver.state import route_schedule_details, planned_break_intervals
+    d = uniform(3, 100.)
+    svc = np.array([0., 21500., 100.])
+    earliest = np.zeros(3)
+    latest = np.array([INF, INF, 22000.])
+    route = [0, 1, 2, 0]
+    work, shift, late, details = route_schedule_details(
+        route, d, svc, earliest, latest, True)
+    # Stop 1 leaves at exactly 6h; the next positive leg requires the break.
+    assert details[0, 3] == pytest.approx(21600.)
+    assert details[1, 0] == pytest.approx(23500.)
+    assert late == pytest.approx(1500.)
+    assert work == pytest.approx(21900.)
+    assert shift == pytest.approx(23700.)
+    assert planned_break_intervals(shift - work) == ([(21600., 23400.)], False)
+    state = SolverState(d, d, np.array([0., 1., 1.]), svc, 10., 1e9,
+                        earliest_arrival=earliest, latest_arrival=latest,
+                        routes=[route], enforce_arbzg_breaks=True)
+    assert state.total_time_window_violation == pytest.approx(late)
+    assert not state.is_feasible()
+    assert state.copy().total_time_window_violation == pytest.approx(late)
+
+
+@pytest.mark.parametrize("opening,expected_start,expected_wait", [
+    (22000., 23400., 1000.),
+    (23400., 23400., 1000.),
+    (24000., 24000., 1600.),
+])
+def test_break_overlap_waiting(opening, expected_start, expected_wait):
+    from app.solver.state import route_schedule_details
+    d = uniform(2, 20600.)
+    work, shift, late, details = route_schedule_details(
+        [0, 1, 0], d, np.array([0., 100.]),
+        np.array([0., opening]), np.full(2, INF), True)
+    assert details[0, 0] == 20600.
+    assert details[0, 1] == pytest.approx(expected_start)
+    assert details[0, 2] == pytest.approx(expected_wait)
+    assert details[0, 3] == pytest.approx(expected_start + 100.)
+    # Second pause falls during the long return leg.
+    assert work == pytest.approx(41200. + 100. + expected_wait)
+    assert shift == pytest.approx(work + 2700.)
+    assert late == 0.
+
+
+def test_exact_threshold_before_service_and_long_shift():
+    from app.solver.state import route_schedule_details, planned_break_intervals
+    d = np.array([[0., 21600.], [100., 0.]])
+    work, shift, late, details = route_schedule_details(
+        [0, 1, 0], d, np.array([0., 33000.]),
+        np.zeros(2), np.full(2, INF), True)
+    assert details[0, 0] == 21600.
+    assert details[0, 1] == 23400.
+    assert work == 54700.
+    assert shift == 58300.
+    intervals, truncated = planned_break_intervals(shift - work)
+    assert intervals == [(21600., 23400.), (34200., 35100.), (56700., 57600.)]
+    assert not truncated
+
+
+def test_mip_filters_insertion_that_causes_break_delayed_customer():
+    d = uniform(3, 100.)
+    # Customer 1 is tight. Inserting 2 before 1 is distance-cheapest but
+    # would push arrival beyond the 6h threshold; inserting after 1 is safe.
+    dist = d.copy()
+    dist[0, 2] = 10.
+    dist[2, 1] = 10.
+    d[0, 2] = 21600.
+    d[2, 1] = 100.
+    state = SolverState(
+        dist, d, np.array([0., 1., 1.]), np.zeros(3), 10., 1e9,
+        earliest_arrival=np.zeros(3), latest_arrival=np.array([INF, 22000., INF]),
+        routes=[[0, 1, 0], [0, 2, 0]], enforce_arbzg_breaks=True)
+    cb = precompute_cost_benefit(state)
+    assert cb.insertion_pos[2, 0] == 1  # after tight customer, not before
+
+
+def test_api_manual_and_optimized_break_timelines_agree(client):
+    req = munich_request(n=1, seed=3, n_vehicles=1, capacity=100., max_iterations=20)
+    _order_service_for_work(req, 34000.)
+    req["solver_config"]["enforce_arbzg_breaks"] = True
+    response = client.post(URL, json=req)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    verify_solution(req, body)
+    route = body["routes"][0]
+    assert route["break_seconds"] == pytest.approx(2700.)
+    assert [event["duration_seconds"] for event in route["break_events"]] == [1800., 900.]
+    assert sum(route[k] for k in ("driving_seconds", "service_seconds",
+                                   "waiting_seconds", "break_seconds")) == pytest.approx(
+        route["total_duration_seconds"])
+    edited = client.post("/api/v1/evaluate-routes", json={
+        "scenario": req,
+        "routes": [{"vehicle_id": route["vehicle_id"], "stop_ids": route["stop_ids"]}],
+    })
+    assert edited.status_code == 200, edited.text
+    manual = edited.json()["routes"][0]
+    for key in ("break_events", "stops_detail", "total_duration_seconds", "break_seconds"):
+        assert manual[key] == route[key]
+
+
+def test_manual_route_reports_lateness_created_by_break(client):
+    req = munich_request(n=2, seed=3, n_vehicles=1, capacity=100., max_iterations=20)
+    dur, _ = matrices_for(req)
+    req["orders"][0]["service_seconds"] = 21610. - dur[0, 1]
+    req["orders"][1]["latest_seconds"] = 21610. + dur[1, 2] + 60.
+    req["solver_config"]["enforce_arbzg_breaks"] = True
+    response = client.post("/api/v1/evaluate-routes", json={
+        "scenario": req,
+        "routes": [{"vehicle_id": req["vehicles"][0]["id"],
+                    "stop_ids": [o["id"] for o in req["orders"]]}],
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert not body["feasible"]
+    assert body["routes"][0]["stops_detail"][1]["late_seconds"] == pytest.approx(1740.)
