@@ -43,10 +43,10 @@ from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_
 from app.services.geocoding import geocode_address, GeocodingError
 from app.services.navigation import google_maps_leg_urls
 from app import db
-from app.solver.engine import EngineConfig, SolverEngine
+from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
 from app.solver.mip_repair import MipRepairConfig
-from app.solver.state import planned_break_intervals, route_schedule_details
+from app.solver.state import best_route_departure, planned_break_intervals, route_schedule_details
 
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
@@ -103,6 +103,14 @@ class SolverConfigIn(BaseModel):
     """Phase 2 micro-surgery: max customers moved out of / into a route per round."""
     enforce_arbzg_breaks: bool = False
     """Opt into modeled timed working-time breaks, not a legal certification."""
+    earliest_departure_seconds: float = Field(default=0.0, ge=0.0, le=86400.0)
+    latest_departure_seconds: float = Field(default=0.0, ge=0.0, le=86400.0)
+
+    @model_validator(mode="after")
+    def _departure_window_is_ordered(self) -> "SolverConfigIn":
+        if self.earliest_departure_seconds > self.latest_departure_seconds:
+            raise ValueError("earliest_departure_seconds must not exceed latest_departure_seconds")
+        return self
 
 
 class OptimizationRequest(BaseModel):
@@ -157,6 +165,8 @@ class RouteOut(BaseModel):
     total_load: float
     total_distance_km: float
     total_duration_seconds: float
+    depot_departure_seconds: float = 0.0
+    depot_return_seconds: Optional[float] = None
     stops_detail: list[StopDetail] = Field(default_factory=list)
     geometry: list[list[float]] = Field(default_factory=list)
     geometry_source: Literal['osrm', 'straight_line'] = 'straight_line'
@@ -183,11 +193,11 @@ def _schedule_inputs(orders):
     return service, earliest, latest
 
 
-def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce):
+def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, departure=0.0):
     """Serialize the exact same scheduling kernel used by both solver phases."""
     service, earliest, latest = schedule_inputs
     work, shift, late_total, timeline = route_schedule_details(
-        seq, tm, service, earliest, latest, enforce,
+        seq, tm, service, earliest, latest, enforce, departure,
     )
     driving = sum(float(tm[a, b]) for a, b in zip(seq[:-1], seq[1:])) if len(seq) > 2 else 0.0
     distance = sum(float(dm[a, b]) for a, b in zip(seq[:-1], seq[1:])) if len(seq) > 2 else 0.0
@@ -212,9 +222,10 @@ def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce):
         vehicle_id=vehicle_id, stop_ids=[s.id for s in details],
         total_load=load, total_distance_km=distance / 1000.0,
         total_duration_seconds=shift, stops_detail=details,
+        depot_departure_seconds=departure, depot_return_seconds=departure + shift,
         driving_seconds=driving, service_seconds=served, waiting_seconds=waited,
         break_seconds=pause, break_events=[
-            BreakEvent(start_seconds=a, end_seconds=b, duration_seconds=b-a)
+            BreakEvent(start_seconds=departure+a, end_seconds=departure+b, duration_seconds=b-a)
             for a, b in intervals
         ], break_events_truncated=truncated,
     ), late_total
@@ -345,6 +356,8 @@ async def optimize(
         latest_arrival=latest,
         route_capacities=route_capacities,
         route_shift_limits=route_shift_limits,
+        departure_min=cfg.earliest_departure_seconds,
+        departure_max=cfg.latest_departure_seconds,
         config=EngineConfig(
             time_budget_seconds=max(0.1, remaining),
             max_iterations=cfg.max_iterations,
@@ -378,7 +391,7 @@ async def optimize(
     for vid, route_idx in assigned:
         out, _ = _describe_route(
             vid, state.routes[route_idx], orders, distance, duration,
-            schedule_inputs, cfg.enforce_arbzg_breaks,
+            schedule_inputs, cfg.enforce_arbzg_breaks, state.route_departures[route_idx],
         )
         routes_out.append(out)
     _append_break_warnings(routes_out, warnings)
@@ -620,15 +633,22 @@ async def evaluate_routes(
         warnings.append("Road distances are offline estimates; OSRM unavailable.")
     routes: list[RouteOut] = []
     schedule_inputs = _schedule_inputs(ordered)
+    duration_weight = auto_duration_penalty_weight(dm, tm)
+    cfg = scenario.solver_config
     feasible = True
     for proposed in request.routes:
         vehicle = vehicles[proposed.vehicle_id]
         if not proposed.stop_ids:
             continue
         seq = [0] + [positions[oid] for oid in proposed.stop_ids] + [0]
+        departure = best_route_departure(
+            seq, tm, *schedule_inputs, cfg.enforce_arbzg_breaks,
+            cfg.earliest_departure_seconds, cfg.latest_departure_seconds,
+            vehicle.max_shift_seconds or NO_SHIFT_LIMIT_SECONDS, 50.0, duration_weight,
+        )
         out, late_total = _describe_route(
             vehicle.id, seq, ordered, dm, tm, schedule_inputs,
-            scenario.solver_config.enforce_arbzg_breaks,
+            cfg.enforce_arbzg_breaks, departure,
         )
         load = out.total_load
         shift = out.total_duration_seconds
