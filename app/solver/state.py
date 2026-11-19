@@ -38,8 +38,8 @@ Two modes:
   vehicle slot, empty routes included. Local search can move a customer into an
   empty slot (opening a route) but can never exceed the fleet. Slot `r` has
   capacity `route_capacities[r]` (sorted descending); `canonicalize_routes()`
-  relabels routes so heavier ones sit on larger vehicles, which never increases
-  cost (rearrangement inequality).
+  relabels routes so heavier ones sit on larger vehicles for uniform shifts.
+  Mixed shifts are paired with capacities, and preserve vehicle identity.
 
 Rules (see CLAUDE.md):
 - No Euclidean/haversine distance: every cost reads `distance_matrix[i, j]` /
@@ -182,6 +182,7 @@ class SolverState:
         duration_penalty_weight: float = 50.0,
         route_capacities: Optional[Sequence[float]] = None,
         max_vehicles: Optional[int] = None,
+        route_shift_limits: Optional[Sequence[float]] = None,
         enforce_arbzg_breaks: bool = False,
     ) -> None:
         self.distance_matrix = np.ascontiguousarray(distance_matrix, dtype=np.float64)
@@ -218,8 +219,15 @@ class SolverState:
         # Fixed-fleet configuration -----------------------------------------
         self.fixed_fleet = route_capacities is not None or max_vehicles is not None
         self.route_capacities: Optional[np.ndarray] = None
+        self.route_shift_limits: Optional[np.ndarray] = None
+        if route_shift_limits is not None and not self.fixed_fleet:
+            raise ValueError("route_shift_limits require a fixed fleet")
         if route_capacities is not None:
-            caps = np.sort(np.asarray(route_capacities, dtype=np.float64))[::-1].copy()
+            raw_caps = np.asarray(route_capacities, dtype=np.float64)
+            if raw_caps.ndim != 1:
+                raise ValueError("route_capacities must be one-dimensional")
+            order = np.argsort(-raw_caps, kind="stable")
+            caps = raw_caps[order].copy()
             if caps.size == 0 or np.any(caps <= 0.0):
                 raise ValueError("route_capacities must be non-empty and positive")
             if max_vehicles is not None and int(max_vehicles) != caps.size:
@@ -234,6 +242,15 @@ class SolverState:
         )
         if self.route_capacities is not None:
             self.vehicle_capacity = float(self.route_capacities[0])  # largest vehicle
+
+        if route_shift_limits is not None:
+            shifts = np.asarray(route_shift_limits, dtype=np.float64)
+            if shifts.shape != (self.max_vehicles,) or np.any(np.isnan(shifts)) or np.any(shifts <= 0):
+                raise ValueError("route_shift_limits must contain one positive limit per vehicle")
+            # Keep limits paired with capacities under the stable fleet sort.
+            if route_capacities is not None:
+                shifts = shifts[order]
+            self.route_shift_limits = np.minimum(shifts, NO_SHIFT_LIMIT_S).copy()
 
         # Phase 1 capacity relaxation (1.0 outside the infeasible phase).
         self.capacity_relaxation_gamma: float = 1.0
@@ -295,12 +312,67 @@ class SolverState:
             return float(self.route_capacities[slot]) * gamma
         return self.vehicle_capacity * gamma
 
+    def shift_limits(self) -> np.ndarray:
+        """Shift limit for every current slot; scalar mode remains backward compatible."""
+        if self.route_shift_limits is not None:
+            return self.route_shift_limits[:len(self.routes)].copy()
+        return np.full(len(self.routes), self.max_shift_duration, dtype=np.float64)
+
+    def shift_limit_of(self, slot: Optional[int]) -> float:
+        if self.route_shift_limits is not None:
+            if slot is None:
+                return float(np.max(self.route_shift_limits))
+            return float(self.route_shift_limits[slot])
+        return self.max_shift_duration
+
+    def _mixed_shift_limits(self) -> bool:
+        return (self.route_shift_limits is not None
+                and bool(np.any(self.route_shift_limits != self.route_shift_limits[0])))
+
+    def _assign_initial_routes(self) -> None:
+        """Match intact constructed routes to capacity AND shift-compatible slots.
+
+        Augmenting paths maximize feasible matches; remaining routes go into
+        remaining slots by least penalized cost. No customer is dropped.
+        """
+        assert self.route_capacities is not None
+        assert self.route_shift_limits is not None
+        routes = self.routes
+        loads = [self.route_load(route) for route in routes]
+        durations = [self.route_duration_and_tw_violation(route)[0] for route in routes]
+        candidates = [
+            [slot for slot in range(len(routes))
+             if loads[i] <= self.route_capacities[slot] + 1e-9
+             and durations[i] <= self.route_shift_limits[slot] + 1e-9]
+            for i in range(len(routes))
+        ]
+        owners = [-1] * len(routes)
+
+        def augment(i: int, seen: set[int]) -> bool:
+            for slot in candidates[i]:
+                if slot in seen:
+                    continue
+                seen.add(slot)
+                if owners[slot] < 0 or augment(owners[slot], seen):
+                    owners[slot] = i
+                    return True
+            return False
+
+        for i in sorted(range(len(routes)), key=lambda j: (len(candidates[j]), -loads[j], j)):
+            augment(i, set())
+        unmatched = set(range(len(routes))) - set(owners)
+        for slot in range(len(routes)):
+            if owners[slot] < 0:
+                i = min(unmatched, key=lambda j: (self.penalized_route_cost(routes[j], slot), j))
+                owners[slot] = i
+                unmatched.remove(i)
+        self.routes = [routes[i] for i in owners]
+
     def canonicalize_routes(self) -> None:
-        """Fixed fleet: relabel routes so heavier ones occupy larger vehicles
-        (empty routes last). Cost-neutral for distance, time windows and shift
-        and never increases capacity excess; callers re-evaluate afterwards."""
-        if not self.fixed_fleet:
-            return
+        """Uniform-shift fixed fleet: heavier routes occupy larger vehicles.
+        Mixed-shift slots must stay fixed; callers re-evaluate afterwards."""
+        if not self.fixed_fleet or self._mixed_shift_limits():
+            return  # a load-only relabel can violate a vehicle-specific shift
         loads = [self.route_load(r) if len(r) > 2 else -1.0 for r in self.routes]
         order = sorted(range(len(self.routes)), key=lambda i: -loads[i])
         self.routes = [self.routes[i] for i in order]
@@ -332,12 +404,12 @@ class SolverState:
         return float(self.route_capacities[0]) if self.route_capacities is not None else self.vehicle_capacity
 
     def _tracks_shift_or_tw(self) -> bool:
-        return self.has_time_windows or self.max_shift_duration < NO_SHIFT_LIMIT_S
+        return self.has_time_windows or self.shift_limit_of(None) < NO_SHIFT_LIMIT_S
 
     def _violations(self, route: Sequence[int]) -> tuple[float, float]:
         """(shift excess, time-window violation) of one route."""
         shift, tw = self.route_duration_and_tw_violation(route)
-        return max(0.0, shift - self.max_shift_duration), tw
+        return max(0.0, shift - self.shift_limit_of(None)), tw
 
     def _nearest_neighbor_routes(self) -> list[list[int]]:
         cap = self._construction_capacity()
@@ -436,7 +508,10 @@ class SolverState:
         while len(routes) < self.max_vehicles:
             routes.append([DEPOT, DEPOT])
         self.routes = routes
-        self.canonicalize_routes()
+        if self._mixed_shift_limits():
+            self._assign_initial_routes()
+        else:
+            self.canonicalize_routes()
         return self.routes
 
     def _reduce_routes(self, routes: list[list[int]], limit: int) -> list[list[int]]:
@@ -507,7 +582,7 @@ class SolverState:
         load = self.route_load(route)
         shift, tw = self.route_duration_and_tw_violation(route)
         cap_excess = max(0.0, load - self.capacity_of(slot))
-        dur_excess = max(0.0, shift - self.max_shift_duration)
+        dur_excess = max(0.0, shift - self.shift_limit_of(slot))
         return (
             dist
             + self.penalty_weight * cap_excess
@@ -561,8 +636,9 @@ class SolverState:
             total_distance += dist
             if load > caps[r]:
                 total_capacity_excess += load - caps[r]
-            if shift > self.max_shift_duration:
-                total_duration_excess += shift - self.max_shift_duration
+            limit = self.shift_limit_of(r)
+            if shift > limit:
+                total_duration_excess += shift - limit
             total_tw_violation += tw_violation
 
         self.routing_distance_cost = total_distance
@@ -625,6 +701,7 @@ class SolverState:
             routes=[route[:] for route in self.routes],
             duration_penalty_weight=self.duration_penalty_weight,
             route_capacities=self.route_capacities,
+            route_shift_limits=self.route_shift_limits,
             enforce_arbzg_breaks=self.enforce_arbzg_breaks,
         )
         new_state.capacity_relaxation_gamma = self.capacity_relaxation_gamma

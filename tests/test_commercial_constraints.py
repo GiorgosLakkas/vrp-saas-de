@@ -761,3 +761,79 @@ def test_restore_feasibility_reports_a_safe_residual_instead_of_breaking_the_shi
     assert not res.capacity_feasible
     assert state.total_duration_excess == 0.0
     assert state.true_capacity_excess() == pytest.approx(1.0)
+
+# ==========================================================================
+# Sprint 9: vehicle-specific shift limits
+# ==========================================================================
+
+
+def test_vehicle_shift_limits_stay_paired_and_survive_copy():
+    d = uniform(3)
+    state = SolverState(
+        d, d, np.array([0., 2., 4.]), np.array([0., 400., 0.]),
+        10., 1e9, route_capacities=[5., 10.], route_shift_limits=[1000., 300.],
+        routes=[[0, 2, 0], [0, 1, 0]],
+    )
+    assert list(state.true_capacities()) == [10., 5.]
+    assert list(state.shift_limits()) == [300., 1000.]
+    assert state.is_feasible()
+    state.routes = [[0, 1, 0], [0, 2, 0]]
+    state.evaluate()
+    assert state.total_duration_excess == pytest.approx(300.)
+    assert not state.is_feasible()
+    copied = state.copy()
+    assert copied.total_duration_excess == pytest.approx(300.)
+    assert list(copied.shift_limits()) == [300., 1000.]
+    assert copied.route_shift_limits is not state.route_shift_limits
+
+
+def test_construction_matches_routes_to_both_capacity_and_shift():
+    d = uniform(3)
+    state = SolverState(
+        d, d, np.array([0., 5., 9.]), np.array([0., 500., 0.]),
+        10., 1e9, route_capacities=[10., 5.], route_shift_limits=[300., 1000.],
+    ).build_initial_solution()
+    assert state.routes == [[0, 2, 0], [0, 1, 0]]
+    assert state.is_feasible()
+    state.canonicalize_routes()
+    assert state.routes == [[0, 2, 0], [0, 1, 0]]
+
+
+def test_mixed_shift_mip_filters_short_vehicle_insertions():
+    d = uniform(3)
+    state = SolverState(
+        d, d, np.array([0., 1., 1.]), np.array([0., 400., 0.]),
+        10., 1e9, route_capacities=[10., 10.], route_shift_limits=[1000., 300.],
+        routes=[[0, 1, 0], [0, 2, 0]],
+    )
+    cb = precompute_cost_benefit(state)
+    assert cb.guarded
+    assert np.isinf(cb.insertion_cost[1, 1])
+    assert np.isfinite(cb.insertion_cost[2, 0])
+
+
+@pytest.mark.parametrize("limits", [[100.], [100., 0.], [100., float("nan")]])
+def test_invalid_per_vehicle_shift_limits(limits):
+    d = uniform(3)
+    with pytest.raises(ValueError, match="route_shift_limits"):
+        SolverState(d, d, np.array([0., 1., 1.]), np.zeros(3), 10., 1e9,
+                    route_capacities=[10., 10.], route_shift_limits=limits)
+
+
+@pytest.mark.parametrize("long_shift", [10000., None])
+def test_api_uses_longer_shift_even_on_a_smaller_vehicle(client, long_shift):
+    req = munich_request(n=1, seed=3, n_vehicles=2, capacity=100., max_iterations=20)
+    short, long = req["vehicles"]
+    short.update(capacity=100., max_shift_seconds=1000.)
+    long.update(capacity=20., max_shift_seconds=long_shift)
+    req["orders"][0]["demand"] = 1.
+    _order_service_for_work(req, 5000.)
+    response = client.post(URL, json=req)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    verify_solution(req, body)
+    assert body["feasible"] is True
+    assert len(body["routes"]) == 1
+    assert body["routes"][0]["vehicle_id"] == long["id"]
+    assert body["routes"][0]["total_duration_seconds"] == pytest.approx(5000.)
+

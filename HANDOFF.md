@@ -274,3 +274,26 @@ pytest -v
 bash -n scripts/setup_osrm.sh
 ```
 CI packages a `vrp-scaffold-beta.zip` artifact on passing tests.
+
+## Sprint 9 — advanced optimization (first increment, November 2026)
+
+Feature branch: `feature/sprint9-advanced-optimization`.
+
+- Fixed fleets now carry per-vehicle shift limits paired with capacities.
+  State scoring, Numba move deltas, HiGHS insertion filters / duration rows,
+  warm starts and rollback checks use the vehicle's own limit.
+- Mixed-shift construction uses deterministic bipartite matching of intact
+  routes to compatible vehicles; unmatched routes use best-effort placement.
+  Local search keeps vehicle identities fixed instead of sorting by load.
+  The engine does not discard smaller vehicles when shift limits differ.
+- Uniform-shift and flexible-fleet behavior remain backward compatible.
+- Added tests for paired sorting/copy, construction, MIP filtering, invalid
+  input, a longer-shift smaller vehicle through the API, and randomized
+  asymmetric Numba versus brute-force equivalence.
+- This is a review candidate; regression results must be verified in CI.
+  Historical test counts above are not Sprint 9 results.
+- Remaining: break-aware arrival propagation, departure optimization, partial
+  heterogeneous overflow allocation, live OSRM validation. Construction and
+  solver are heuristic, so feasibility is not guaranteed even when a feasible
+  solution exists. Overflow still uses the shortest shift; breaks still only
+  extend total shift duration.
