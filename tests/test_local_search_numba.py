@@ -497,3 +497,26 @@ def test_mixed_vehicle_shifts_match_bruteforce(with_tw, breaks):
             state.routes = result.routes
             assert state.evaluate() == pytest.approx(result.cost, rel=1e-9, abs=1e-6)
 
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_flexible_departure_scan_matches_full_route_evaluation(breaks):
+    for seed in range(12):
+        state = commercial_state(seed, tw=True, breaks=breaks, fleet=True)
+        state.departure_min = 60.
+        state.departure_max = 3600.
+        state.route_shift_limits = np.random.default_rng(seed + 500).uniform(
+            500., 2000., len(state.routes)) * (20. if breaks else 1.)
+        state.evaluate()
+        promises = random_promises(state, seed, 0.1)
+        ref_delta, ref_move = brute_force_best(state, promises)
+        op, _, _, _, _, delta = numba_best(state, promises)
+        if ref_move is None:
+            assert op == OP_NONE
+        else:
+            assert op != OP_NONE
+            assert delta == pytest.approx(ref_delta, rel=1e-9, abs=1e-6)
+            result = local_search_step(state, promises, None, state.total_cost)
+            assert result is not None
+            state.routes = result.routes
+            assert state.evaluate() == pytest.approx(result.cost, rel=1e-9, abs=1e-6)
