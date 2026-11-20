@@ -490,7 +490,7 @@ def _overflow_request():
                          max_iterations=20)
     req["vehicles"] = [
         {"id": "BIG", "capacity": 200., "max_shift_seconds": 30000.},
-        {"id": "SMALL", "capacity": 50., "max_shift_seconds": 5000.},
+        {"id": "SMALL", "capacity": 50., "max_shift_seconds": 12000.},
     ]
     for order, demand in zip(req["orders"], [120., 40., 40., 40., 40.]):
         order["demand"] = demand
