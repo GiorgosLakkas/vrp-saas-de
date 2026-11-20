@@ -14,12 +14,11 @@ Fleet mapping:
   capacity (larger vehicles take heavier routes). No route is ever UNASSIGNED.
   If the orders cannot actually be packed, `feasible=false` with a capacity
   warning.
-- If total demand EXCEEDS total fleet capacity no fixed-fleet plan exists. The
-  solver then plans freely for the smallest vehicle capacity (so every route fits
-  any van), routes are matched largest-load to largest-capacity vehicle, and the
-  extras are labelled "UNASSIGNED" with `feasible=false`.
-- Fixed fleets use each vehicle's own shift limit. Overflow mode retains
-  the conservative shortest-limit fallback with a warning.
+- If total demand EXCEEDS total fleet capacity, a bounded partial-service
+  planner uses the real per-vehicle capacities, shift limits and time windows.
+  All unserved orders remain explicit; an UNASSIGNED placeholder route is
+  retained for API compatibility but MUST NOT be dispatched.
+- Fixed fleets and overflow service use each vehicle's actual shift limit.
 
 Shift length = driving + service + idle waiting (+ the ArbZG break when
 `solver_config.enforce_arbzg_breaks`), and it is OPTIMIZED: exceeding the limit is
@@ -43,6 +42,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_geometry_ex
 from app.services.geocoding import geocode_address, GeocodingError
 from app.services.navigation import google_maps_leg_urls
+from app.services.overflow import plan_heterogeneous_overflow
 from app import db
 from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
@@ -81,6 +81,7 @@ class Order(BaseModel):
     lat: float = Field(ge=-90.0, le=90.0)
     lon: float = Field(ge=-180.0, le=180.0)
     demand: float = Field(ge=0.0)
+    priority: int = Field(default=0, ge=0, le=100)
     service_seconds: float = Field(default=0.0, ge=0.0)
     earliest_seconds: Optional[float] = Field(default=None, ge=0.0)
     latest_seconds: Optional[float] = Field(default=None, ge=0.0)
@@ -163,6 +164,7 @@ class BreakEvent(BaseModel):
 class RouteOut(BaseModel):
     vehicle_id: str
     stop_ids: list[str]
+    dispatchable: bool = True
     total_load: float
     total_distance_km: float
     total_duration_seconds: float
@@ -242,6 +244,16 @@ def _append_break_warnings(routes, warnings):
         warnings.append("Break event list truncated; full shift and pause totals are retained.")
 
 
+class UnassignedOrder(BaseModel):
+    id: str
+    demand: float
+    priority: int = 0
+    reason: Literal[
+        "insufficient_remaining_capacity", "no_feasible_insertion_found",
+        "time_budget_exhausted", "not_assigned_by_dispatcher"
+    ]
+
+
 class OptimizationResponse(BaseModel):
     feasible: bool
     initial_distance_km: float
@@ -249,6 +261,11 @@ class OptimizationResponse(BaseModel):
     savings_percent: float
     solve_time_ms: float
     routes: list[RouteOut]
+    unassigned_orders: list[UnassignedOrder] = Field(default_factory=list)
+    served_orders_count: int = 0
+    unassigned_orders_count: int = 0
+    served_distance_km: float = 0.0
+    served_routes_feasible: bool = True
     warnings: list[str] = Field(default_factory=list)
     matrix_source: str = "unknown"
     geometry_source: Literal['osrm', 'straight_line'] = 'straight_line'
@@ -317,73 +334,65 @@ async def optimize(
     capacities = [v.capacity for v in request.vehicles]
     total_capacity = sum(capacities)
     total_demand = float(sum(o.demand for o in orders))
-    fixed_fleet = total_demand <= total_capacity + 1e-9
+    overflow = total_demand > total_capacity + 1e-9
     vehicles_by_capacity = sorted(request.vehicles, key=lambda v: -v.capacity)  # stable
-    if fixed_fleet:
-        capacity = max(capacities)
-        route_capacities = [v.capacity for v in vehicles_by_capacity]
-    else:
-        capacity = min(capacities)  # every route must fit any van
-        route_capacities = None
-        warnings.append(
-            f"Total demand ({total_demand:g}) exceeds total fleet capacity ({total_capacity:g}); "
-            f"planning for the smallest vehicle ({capacity:g}) and marking surplus routes "
-            f"{UNASSIGNED}."
-        )
-
-    shifts = [v.max_shift_seconds for v in request.vehicles if v.max_shift_seconds is not None]
-    max_shift = min(shifts) if shifts else NO_SHIFT_LIMIT_SECONDS
     slot_shifts = [
         v.max_shift_seconds if v.max_shift_seconds is not None else NO_SHIFT_LIMIT_SECONDS
         for v in vehicles_by_capacity
     ]
-    mixed_shifts = len(set(slot_shifts)) > 1
-    route_shift_limits = slot_shifts if fixed_fleet and mixed_shifts else None
-    if not fixed_fleet and mixed_shifts:
-        warnings.append(
-            f"Overflow planning uses the shortest vehicle shift limit ({max_shift:g} s)."
-        )
-
-    # -- solve (CPU-bound: keep it off the event loop) ---------------------
-    remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
-    engine = SolverEngine(
-        distance,
-        duration,
-        demands,
-        service,
-        capacity,
-        max_shift,
-        earliest_arrival=earliest,
-        latest_arrival=latest,
-        route_capacities=route_capacities,
-        route_shift_limits=route_shift_limits,
-        departure_min=cfg.earliest_departure_seconds,
-        departure_max=cfg.latest_departure_seconds,
-        config=EngineConfig(
-            time_budget_seconds=max(0.1, remaining),
-            max_iterations=cfg.max_iterations,
-            phase1=Phase1Config(seed=0),  # reproducible diversification
-            mip=MipRepairConfig(a_param=cfg.a_param, time_limit_seconds=0.25),
-            enforce_arbzg_breaks=cfg.enforce_arbzg_breaks,
-        ),
-    )
     t_solve = time.perf_counter()
-    state = await asyncio.to_thread(engine.solve)
-    solve_ms = (time.perf_counter() - t_solve) * 1000.0
+    overflow_result = None
+    if overflow:
+        # Fixed real vehicle slots. Never optimize discarded orders as if
+        # additional vehicles were available, and never fabricate an ETA.
+        deadline = time.perf_counter() + max(
+            0.05, cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
+        )
+        overflow_result = await asyncio.to_thread(
+            plan_heterogeneous_overflow,
+            distance, duration, demands, service, earliest, latest,
+            [v.capacity for v in vehicles_by_capacity], slot_shifts,
+            [o.priority for o in orders], cfg.enforce_arbzg_breaks,
+            cfg.earliest_departure_seconds, cfg.latest_departure_seconds,
+            deadline,
+        )
+        state = overflow_result.state
+        engine = None
+        warnings.append(
+            f"Total demand ({total_demand:g}) exceeds total fleet capacity ({total_capacity:g}); "
+            f"{len(overflow_result.unassigned)} order(s) are {UNASSIGNED}. "
+            "The partial-service plan uses each vehicle's real capacity and shift limit."
+        )
+        if overflow_result.budget_exhausted:
+            warnings.append(
+                "Partial-service search exhausted its time budget; some orders were not evaluated."
+            )
+    else:
+        shifts = [v.max_shift_seconds for v in request.vehicles if v.max_shift_seconds is not None]
+        max_shift = min(shifts) if shifts else NO_SHIFT_LIMIT_SECONDS
+        mixed_shifts = len(set(slot_shifts)) > 1
+        remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
+        engine = SolverEngine(
+            distance, duration, demands, service, max(capacities), max_shift,
+            earliest_arrival=earliest, latest_arrival=latest,
+            route_capacities=[v.capacity for v in vehicles_by_capacity],
+            route_shift_limits=slot_shifts if mixed_shifts else None,
+            departure_min=cfg.earliest_departure_seconds,
+            departure_max=cfg.latest_departure_seconds,
+            config=EngineConfig(
+                time_budget_seconds=max(0.1, remaining),
+                max_iterations=cfg.max_iterations,
+                phase1=Phase1Config(seed=0),
+                mip=MipRepairConfig(a_param=cfg.a_param, time_limit_seconds=0.25),
+                enforce_arbzg_breaks=cfg.enforce_arbzg_breaks,
+            ),
+        )
+        state = await asyncio.to_thread(engine.solve)
 
-    # -- map solver routes back to vehicles / order ids ----------------------
+    solve_ms = (time.perf_counter() - t_solve) * 1000.0
     route_loads = [state.route_load(r) for r in state.routes]
     active = [i for i, r in enumerate(state.routes) if len(r) > 2]
-
-    assigned: list[tuple[str, int]] = []
-    if fixed_fleet:
-        # slot i of the fixed fleet IS vehicles_by_capacity[i]
-        assigned = [(vehicles_by_capacity[i].id, i) for i in active]
-    else:
-        by_load = sorted(active, key=lambda i: -route_loads[i])
-        for rank, route_idx in enumerate(by_load):
-            vid = vehicles_by_capacity[rank].id if rank < len(vehicles_by_capacity) else UNASSIGNED
-            assigned.append((vid, route_idx))
+    assigned = [(vehicles_by_capacity[i].id, i) for i in active]
     order_of_vehicle = {v.id: i for i, v in enumerate(request.vehicles)}
     assigned.sort(key=lambda t: (order_of_vehicle.get(t[0], len(order_of_vehicle)), t[1]))
 
@@ -395,11 +404,35 @@ async def optimize(
             schedule_inputs, cfg.enforce_arbzg_breaks, state.route_departures[route_idx],
         )
         routes_out.append(out)
-    _append_break_warnings(routes_out, warnings)
+    unassigned_orders: list[UnassignedOrder] = []
+    if overflow_result is not None and overflow_result.unassigned:
+        unassigned_orders = [
+            UnassignedOrder(
+                id=orders[node - 1].id,
+                demand=orders[node - 1].demand,
+                priority=orders[node - 1].priority,
+                reason=overflow_result.reasons[node],
+            )
+            for node in overflow_result.unassigned
+        ]
+        # Legacy clients expect every order in the routes array. This is
+        # NOT a dispatchable tour, and its time/distance is not operational.
+        placeholder, _ = _describe_route(
+            UNASSIGNED, [0, *overflow_result.unassigned, 0], orders,
+            distance, duration, schedule_inputs, cfg.enforce_arbzg_breaks,
+            cfg.earliest_departure_seconds,
+        )
+        placeholder.dispatchable = False
+        placeholder.break_events = []
+        routes_out.append(placeholder)
+    _append_break_warnings([r for r in routes_out if r.dispatchable], warnings)
 
     # Fetch display geometry separately from the solver and its matrices.
     # Avoid holding up the response on an unreachable OSRM for every vehicle.
     async def add_geometry(out: RouteOut) -> None:
+        if not out.dispatchable:
+            # Unassigned stops have no delivery route / navigation link.
+            return
         coords = [(request.depot.lon, request.depot.lat)]
         coords.extend((s.lon, s.lat) for s in out.stops_detail)
         coords.append((request.depot.lon, request.depot.lat))
@@ -414,21 +447,13 @@ async def optimize(
     await asyncio.gather(*(add_geometry(out) for out in routes_out))
 
     # -- feasibility, honestly reported -----------------------------------
-    feasible = state.is_feasible()
-    if len(active) > len(request.vehicles):
-        feasible = False
-        warnings.append(
-            f"The plan needs {len(active)} routes but only {len(request.vehicles)} "
-            f"vehicle(s) were provided; extra routes are marked {UNASSIGNED}."
-        )
+    served_routes_feasible = state.is_feasible()
+    feasible = served_routes_feasible and not unassigned_orders
     if state.true_capacity_excess() > 1e-6:
-        if fixed_fleet:
-            warnings.append(
-                f"The orders cannot be packed into the vehicles: capacity exceeded by "
-                f"{state.true_capacity_excess():g} unit(s) in total."
-            )
-        else:
-            warnings.append(f"Capacity exceeded by {state.true_capacity_excess():g} unit(s) in total.")
+        warnings.append(
+            f"The orders cannot be packed into the vehicles: capacity exceeded by "
+            f"{state.true_capacity_excess():g} unit(s) in total."
+        )
     if state.total_time_window_violation > 1e-6:
         warnings.append(
             f"Time windows violated by {state.total_time_window_violation:.0f} s in total."
@@ -441,8 +466,16 @@ async def optimize(
             + ")."
         )
 
-    initial_km = engine.stats.initial_distance / 1000.0
-    optimized_km = state.routing_distance_cost / 1000.0
+    served_km = state.routing_distance_cost / 1000.0
+    if overflow_result is not None:
+        # Compatibility contract: optimized_distance includes the non-driving
+        # UNASSIGNED placeholder's hypothetical distance. Do not use this KPI
+        # for operational cost or savings estimates. Use served_distance_km.
+        optimized_km = sum(r.total_distance_km for r in routes_out)
+        initial_km = optimized_km
+    else:
+        initial_km = engine.stats.initial_distance / 1000.0
+        optimized_km = served_km
     savings = 100.0 * (initial_km - optimized_km) / initial_km if initial_km > 0 else 0.0
     if not math.isfinite(savings):
         savings = 0.0
@@ -454,9 +487,14 @@ async def optimize(
         savings_percent=savings,
         solve_time_ms=solve_ms,
         routes=routes_out,
+        unassigned_orders=unassigned_orders,
+        served_orders_count=sum(len(r.stop_ids) for r in routes_out if r.dispatchable),
+        unassigned_orders_count=len(unassigned_orders),
+        served_distance_km=served_km,
+        served_routes_feasible=served_routes_feasible,
         warnings=warnings,
         matrix_source=matrices.source,
-        geometry_source=('osrm' if routes_out and all(r.geometry_source == 'osrm' for r in routes_out) else 'straight_line'),
+        geometry_source=('osrm' if active and all(r.geometry_source == 'osrm' for r in routes_out if r.dispatchable) else 'straight_line'),
     )
     # Persist successful calculations with full request/response snapshots.
     # SQLite I/O runs off the async event loop and is isolated from the solver.
