@@ -479,3 +479,89 @@ def test_request_does_not_mutate_between_calls(client):
     snapshot = copy.deepcopy(req)
     client.post(URL, json=req)
     assert req == snapshot
+
+# ==========================================================================
+# Sprint 9D: explicit heterogeneous fleet overflow
+# ==========================================================================
+
+
+def _overflow_request():
+    req = munich_request(n=5, seed=4, n_vehicles=2, capacity=100.,
+                         max_iterations=20)
+    req["vehicles"] = [
+        {"id": "BIG", "capacity": 200., "max_shift_seconds": 30000.},
+        {"id": "SMALL", "capacity": 50., "max_shift_seconds": 5000.},
+    ]
+    for order, demand in zip(req["orders"], [120., 40., 40., 40., 40.]):
+        order["demand"] = demand
+    return req
+
+
+def test_partial_overflow_fulfills_max_cardinality_example(client):
+    req = _overflow_request()
+    response = client.post(URL, json=req)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    verify_solution(req, body)
+    assert body["feasible"] is False
+    assert body["served_routes_feasible"] is True
+    assert body["served_orders_count"] == 4
+    assert body["unassigned_orders_count"] == 1
+    assert body["unassigned_orders"][0]["id"] == req["orders"][0]["id"]
+    assert body["unassigned_orders"][0]["reason"] == "insufficient_remaining_capacity"
+    assert body["served_distance_km"] == pytest.approx(
+        sum(r["total_distance_km"] for r in body["routes"] if r["dispatchable"]))
+    assert body["savings_percent"] == 0.
+    assigned = {r["vehicle_id"]: r for r in body["routes"] if r["dispatchable"]}
+    assert set(assigned) == {"BIG", "SMALL"}
+    assert assigned["BIG"]["total_load"] <= 200.
+    assert assigned["SMALL"]["total_load"] <= 50.
+    assert len([r for r in body["routes"] if not r["dispatchable"]]) == 1
+    placeholder = next(r for r in body["routes"] if not r["dispatchable"])
+    assert placeholder["vehicle_id"] == UNASSIGNED
+    assert not placeholder["navigation_urls"]
+    assert not placeholder["geometry"]
+
+
+def test_partial_overflow_priority_preserves_important_large_order(client):
+    req = _overflow_request()
+    req["orders"][0]["priority"] = 10
+    body = client.post(URL, json=req).json()
+    verify_solution(req, body)
+    fulfilled = {
+        oid for r in body["routes"] if r["dispatchable"] for oid in r["stop_ids"]
+    }
+    assert req["orders"][0]["id"] in fulfilled
+    assert all(info["id"] not in fulfilled for info in body["unassigned_orders"])
+
+
+def test_manual_edits_preserve_unassigned_reporting(client):
+    req = _overflow_request()
+    optimized = client.post(URL, json=req)
+    assert optimized.status_code == 200, optimized.text
+    base = optimized.json()
+    proposed = [
+        {"vehicle_id": r["vehicle_id"], "stop_ids": r["stop_ids"]}
+        for r in base["routes"]
+    ]
+    response = client.post("/api/v1/evaluate-routes", json={
+        "scenario": req, "routes": proposed,
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    verify_solution(req, body)
+    assert not body["feasible"]
+    assert body["served_routes_feasible"]
+    assert body["unassigned_orders_count"] == 1
+    assert body["unassigned_orders"][0]["reason"] == "not_assigned_by_dispatcher"
+    assert all(not r["navigation_urls"] for r in body["routes"]
+               if not r["dispatchable"])
+
+
+def test_overflow_rejects_reserved_vehicle_and_invalid_priority(client):
+    req = _overflow_request()
+    req["vehicles"][0]["id"] = UNASSIGNED
+    assert client.post(URL, json=req).status_code == 422
+    req = _overflow_request()
+    req["orders"][0]["priority"] = 101
+    assert client.post(URL, json=req).status_code == 422
