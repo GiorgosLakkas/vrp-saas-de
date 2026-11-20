@@ -344,3 +344,32 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   dates/timezones, real break locations, partial heterogeneous overflow (9D),
   live OSRM and performance benchmarking (9E). No paid infrastructure added.
 - CI must be checked before merge.
+
+
+## Sprint 9D / 9E — partial service and regression hardening (November 2026)
+
+- Sprint 9C merged via PR #6, followed by Sprint 9D API+service changes
+  merged via PR #7. PR #7 passed its then-existing CI tests, but merged
+  **without** the dedicated overflow tests, dispatcher guardrails, or docs.
+  Sprint 9E adds those missing pieces and requires a new full CI run.
+- Overflow now respects every assigned vehicle's capacity, its individual
+  shift, shared break scheduling and departure bounds. Assignment is a
+  deterministic priority/small-demand first heuristic with budget limits.
+- `unassigned_orders` includes ID, demand, priority and a non-certifying
+  reason. `UNASSIGNED` stays in `routes` only for legacy compatibility;
+  `dispatchable=false` means it is NEVER a real driver route. No navigation,
+  no map route polyline, and no driver CSV for it. Unassigned CSV is separate.
+- `served_orders_count`, `unassigned_orders_count`,
+  `served_routes_feasible`, and `served_distance_km` let the UI report
+  actual service separately from the all-orders compatibility metrics.
+  Never compare partial served distance with all-orders distance to
+  manufacture misleading savings.
+- Geocode/CSV priority preservation and 9D integration/regression tests
+  are included. The complete suite must pass before a merge is recommended.
+- Remaining: live OSRM real-road validation (optional opt-in smoke test;
+  no hosted server provisioned), deterministic performance baselines,
+  exact/stronger weighted partial assignment, more robust break modeling,
+  tenant authentication, PostgreSQL, production job queue and driver portal.
+- Partial planning is heuristic: not all unassigned orders are necessarily
+  impossible. Assignment reasons indicate the algorithm's observed failure
+  or exhausted budget, not a mathematical certificate.
