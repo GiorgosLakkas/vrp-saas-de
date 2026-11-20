@@ -565,3 +565,15 @@ def test_overflow_rejects_reserved_vehicle_and_invalid_priority(client):
     req = _overflow_request()
     req["orders"][0]["priority"] = 101
     assert client.post(URL, json=req).status_code == 422
+
+def test_geocoding_preserves_priority_for_overflow(client):
+    req = _overflow_request()
+    order = req["orders"][0]
+    response = client.post("/api/v1/geocode-orders", json={
+        "orders": [{
+            "id": order["id"], "lat": order["lat"], "lon": order["lon"],
+            "demand": order["demand"], "priority": 87,
+        }]
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["orders"][0]["priority"] == 87
