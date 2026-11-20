@@ -128,6 +128,8 @@ class OptimizationRequest(BaseModel):
             ids = [item.id for item in items]
             if len(set(ids)) != len(ids):
                 raise ValueError(f"duplicate {label} ids")
+            if label == "vehicle" and UNASSIGNED in ids:
+                raise ValueError("UNASSIGNED is a reserved vehicle identifier")
         biggest = max(v.capacity for v in self.vehicles)
         too_big = [o.id for o in self.orders if o.demand > biggest]
         if too_big:
@@ -628,7 +630,7 @@ class ProposedRoute(BaseModel):
 
 class EvaluateRoutesRequest(BaseModel):
     scenario: OptimizationRequest
-    routes: list[ProposedRoute] = Field(min_length=1, max_length=MAX_VEHICLES)
+    routes: list[ProposedRoute] = Field(min_length=1, max_length=MAX_VEHICLES + 1)
 
 
 @router.post("/evaluate-routes", response_model=OptimizationResponse)
@@ -650,7 +652,7 @@ async def evaluate_routes(
     route_ids = [r.vehicle_id for r in request.routes]
     if len(route_ids) != len(set(route_ids)):
         raise HTTPException(422, "duplicate route vehicle IDs")
-    if any(vid not in vehicles for vid in route_ids):
+    if any(vid not in vehicles and vid != UNASSIGNED for vid in route_ids):
         raise HTTPException(422, "unknown route vehicle ID")
     flattened = [oid for route in request.routes for oid in route.stop_ids]
     if len(flattened) != len(set(flattened)):
@@ -675,11 +677,28 @@ async def evaluate_routes(
     duration_weight = auto_duration_penalty_weight(dm, tm)
     cfg = scenario.solver_config
     feasible = True
+    unassigned_orders: list[UnassignedOrder] = []
     for proposed in request.routes:
-        vehicle = vehicles[proposed.vehicle_id]
         if not proposed.stop_ids:
             continue
         seq = [0] + [positions[oid] for oid in proposed.stop_ids] + [0]
+        if proposed.vehicle_id == UNASSIGNED:
+            placeholder, _ = _describe_route(
+                UNASSIGNED, seq, ordered, dm, tm, schedule_inputs,
+                cfg.enforce_arbzg_breaks, cfg.earliest_departure_seconds,
+            )
+            placeholder.dispatchable = False
+            placeholder.break_events = []
+            routes.append(placeholder)
+            unassigned_orders.extend(
+                UnassignedOrder(
+                    id=oid, demand=orders[oid].demand, priority=orders[oid].priority,
+                    reason="not_assigned_by_dispatcher",
+                ) for oid in proposed.stop_ids
+            )
+            feasible = False
+            continue
+        vehicle = vehicles[proposed.vehicle_id]
         departure = best_route_departure(
             seq, tm, *schedule_inputs, cfg.enforce_arbzg_breaks,
             cfg.earliest_departure_seconds, cfg.latest_departure_seconds,
@@ -714,7 +733,14 @@ async def evaluate_routes(
         )
         routes.append(out)
     _append_break_warnings(routes, warnings)
+    _append_break_warnings([r for r in routes if r.dispatchable], warnings)
+    if unassigned_orders:
+        warnings.append(
+            f"{len(unassigned_orders)} order(s) remain {UNASSIGNED}; "
+            "the placeholder must not be dispatched."
+        )
     total_km = sum(r.total_distance_km for r in routes)
+    served_km = sum(r.total_distance_km for r in routes if r.dispatchable)
     return OptimizationResponse(
         feasible=feasible,
         initial_distance_km=total_km,
@@ -722,6 +748,16 @@ async def evaluate_routes(
         savings_percent=0,
         solve_time_ms=(time.perf_counter() - start_time) * 1000,
         routes=routes,
+        unassigned_orders=unassigned_orders,
+        served_orders_count=sum(len(r.stop_ids) for r in routes if r.dispatchable),
+        unassigned_orders_count=len(unassigned_orders),
+        served_distance_km=served_km,
+        served_routes_feasible=all(
+            not any(r.vehicle_id in w for w in warnings if
+                    "exceeds capacity" in w or "exceeds limit" in w or
+                    "time windows violated" in w)
+            for r in routes if r.dispatchable
+        ),
         warnings=warnings,
         matrix_source=matrices.source,
         geometry_source="osrm" if routes and all(r.geometry_source == "osrm" for r in routes) else "straight_line",
