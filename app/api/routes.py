@@ -560,6 +560,7 @@ class GeocodeOrderIn(BaseModel):
     postal_code: Optional[str] = None
     city: Optional[str] = None
     country: str = "Germany"
+    priority: int = Field(default=0, ge=0, le=100)
     demand: float = Field(ge=0)
     service_seconds: float = Field(default=0, ge=0)
     earliest_seconds: Optional[float] = Field(default=None, ge=0)
@@ -611,7 +612,7 @@ async def geocode_orders(request: GeocodeOrdersRequest) -> GeocodeOrdersResponse
                     detail=f"order {item.id}: {exc}",
                 ) from exc
         resolved.append(Order(
-            id=item.id, lat=lat, lon=lon, demand=item.demand,
+            id=item.id, lat=lat, lon=lon, demand=item.demand, priority=item.priority,
             service_seconds=item.service_seconds,
             earliest_seconds=item.earliest_seconds,
             latest_seconds=item.latest_seconds,
