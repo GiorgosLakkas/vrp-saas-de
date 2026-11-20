@@ -677,6 +677,7 @@ async def evaluate_routes(
     duration_weight = auto_duration_penalty_weight(dm, tm)
     cfg = scenario.solver_config
     feasible = True
+    assigned_feasible = True
     unassigned_orders: list[UnassignedOrder] = []
     for proposed in request.routes:
         if not proposed.stop_ids:
@@ -712,12 +713,15 @@ async def evaluate_routes(
         shift = out.total_duration_seconds
         if load > vehicle.capacity + 1e-8:
             feasible = False
+            assigned_feasible = False
             warnings.append(f"{vehicle.id}: load {load:g} exceeds capacity {vehicle.capacity:g}")
         if vehicle.max_shift_seconds is not None and shift > vehicle.max_shift_seconds + 1e-8:
             feasible = False
+            assigned_feasible = False
             warnings.append(f"{vehicle.id}: shift duration exceeds limit")
         if late_total > 1e-8:
             feasible = False
+            assigned_feasible = False
             warnings.append(f"{vehicle.id}: time windows violated by {late_total:.0f} s")
         route_coords = [(scenario.depot.lon, scenario.depot.lat)] + [
             (orders[oid].lon, orders[oid].lat) for oid in proposed.stop_ids
@@ -732,7 +736,6 @@ async def evaluate_routes(
             [(orders[oid].lat, orders[oid].lon) for oid in proposed.stop_ids],
         )
         routes.append(out)
-    _append_break_warnings(routes, warnings)
     _append_break_warnings([r for r in routes if r.dispatchable], warnings)
     if unassigned_orders:
         warnings.append(
@@ -752,15 +755,10 @@ async def evaluate_routes(
         served_orders_count=sum(len(r.stop_ids) for r in routes if r.dispatchable),
         unassigned_orders_count=len(unassigned_orders),
         served_distance_km=served_km,
-        served_routes_feasible=all(
-            not any(r.vehicle_id in w for w in warnings if
-                    "exceeds capacity" in w or "exceeds limit" in w or
-                    "time windows violated" in w)
-            for r in routes if r.dispatchable
-        ),
+        served_routes_feasible=assigned_feasible,
         warnings=warnings,
         matrix_source=matrices.source,
-        geometry_source="osrm" if routes and all(r.geometry_source == "osrm" for r in routes) else "straight_line",
+        geometry_source="osrm" if any(r.dispatchable for r in routes) and all(r.geometry_source == "osrm" for r in routes if r.dispatchable) else "straight_line",
     )
 
 
