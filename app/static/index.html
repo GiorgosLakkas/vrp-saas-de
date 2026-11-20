@@ -32,6 +32,8 @@
 .vehicle.active{border-left:3px solid #315cdd;padding-left:8px}.maplibregl-popup-content{max-width:290px}
 @media(max-width:1040px){.dashboard-grid,.dashboard-grid.rail-closed{grid-template-columns:1fr}}
 @media print{
+/* Unassigned orders are NOT a driver manifest. */
+#manifests details[data-vehicle="UNASSIGNED"]{display:none!important}
 @page{size:A4 portrait;margin:14mm}
 body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 .app-header,.hero,.metrics,.side-rail,.map-frame,.map-foot,.map-legend,.manifest-actions,.panel-heading:not(.manifest-top){display:none!important}
@@ -256,7 +258,7 @@ $('warningCount').textContent=(r.warnings||[]).length+' '+tr('warningsLabel');
 $('speedKpi').textContent=fmt(r.solve_time_ms)+' ms';
 $('sourceKpi').textContent=r.matrix_source==='osrm'?tr('matrixOsrm'):r.matrix_source==='fallback'?tr('matrixFallback'):r.matrix_source||tr('matrixUnknown');
 $('warnings').innerHTML=(r.warnings||[]).map(w=>'<p>⚠ '+esc(w)+'</p>').join('');
-$('exportManifests').disabled=!r.routes.some(x=>x.dispatchable!==false);$('exportUnassigned').disabled=!hasUnassigned;$('printManifests').disabled=false;
+$('exportManifests').disabled=!r.routes.some(x=>x.dispatchable!==false);$('exportUnassigned').disabled=!hasUnassigned;$('printManifests').disabled=!r.routes.some(x=>x.dispatchable!==false);
 const toggles=$('routeToggles');toggles.innerHTML='';
 const all=document.createElement('button');all.className='btn-link';all.textContent=tr('all');all.onclick=()=>{selectedRoute=null;visible=new Set(r.routes.map(x=>x.vehicle_id));showResult()};toggles.append(all);
 r.routes.forEach((route,i)=>{const button=document.createElement('button');button.type='button';button.className='btn-link';button.style.color=colors[i%colors.length];button.textContent='● '+route.vehicle_id;button.setAttribute('aria-pressed',String(route.vehicle_id===selectedRoute));button.onclick=()=>{selectedRoute=route.vehicle_id;visible=new Set(r.routes.map(x=>x.vehicle_id));showResult()};toggles.append(button)});
