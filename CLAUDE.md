@@ -123,10 +123,25 @@ actively repairs `max_shift_duration` violations, not just capacity ones.
   Mixed shifts disable load-only canonicalization: it could create violations.
   Construction matches intact routes to compatible slots, then uses best-effort
   placement for unmatched routes. This is a heuristic, not a feasibility proof.
-- **Known limitation, keep stating it**: when total demand exceeds total
-  fleet capacity, the engine falls back to the old flexible-fleet behavior
-  (plan for the smallest vehicle, overflow becomes `UNASSIGNED` with a
-  warning) rather than any partial heterogeneous packing.
+- Sprint 9D/9E: when total demand exceeds fleet capacity, the API uses
+  `app/services/overflow.py` to construct a partial service plan in real,
+  fixed heterogeneous capacity+shift vehicle slots. Scheduling uses the
+  existing break/departure kernels, not coordinates. Selected stops are
+  strictly checked for capacity, break-aware time windows and shift limits.
+  This does not prove maximum delivered order count or global optimality.
+- The overflow heuristic processes higher `priority` (0..100) first,
+  then smaller demands, then earlier deadline. Priorities are also preserved
+  through CSV parsing and geocoding. `priority` is not a substitute for a
+  formal weighted-service MIP model.
+- Unserved orders have explicit reason codes in `unassigned_orders`.
+  Reasons are heuristic diagnostics, NOT proofs of intrinsic infeasibility.
+  A compatibility `UNASSIGNED` route includes the IDs for older clients,
+  but `dispatchable=false` prohibits navigation, driver manifest export
+  and operating distance assumptions. `served_distance_km` measures actual
+  assigned routing; `served_routes_feasible` separately reports whether
+  those routes satisfy constraints. Overall `feasible=false` if any
+  customer remains unassigned. Do not calculate ROI on the hypothetical
+  `UNASSIGNED` route or mistake it for a vehicle.
 
 ### 4. Code Structure
 
@@ -241,14 +256,11 @@ Keep this separation strict:
   - If total order demand fits the total fleet capacity, the request uses
     **fixed heterogeneous fleet mode**: each vehicle's real `capacity` is
     passed through as `route_capacities`, and nothing is `UNASSIGNED`.
-  - Otherwise (demand > total fleet capacity) it falls back to the older
-    **flexible/overflow mode**: routes are planned for the smallest
-    vehicle's capacity and the excess orders come back `UNASSIGNED` with a
-    "exceeds total fleet capacity" warning. This is a known, intentionally
-    simple fallback — it does not attempt a partial heterogeneous packing.
-  - In fixed fleets, each slot has its own `max_shift_seconds` (unset means
-    no shift limit). In overflow mode, the conservative shortest-limit
-    fallback remains, with a warning when shifts differ. `enforce_arbzg_breaks`
+  - Otherwise (demand > total fleet capacity), the API runs the bounded
+    heterogeneous partial-service planner. Unassigned orders are explicit,
+    and their compatibility placeholder is marked non-dispatchable.
+  - In fixed fleets and partial-service overflow, each slot has its own
+    `max_shift_seconds` (unset means no limit). `enforce_arbzg_breaks`
     remains a solver-wide `solver_config` flag.
   - `time_limit_seconds` bounds the whole request.
   - Sprint 9C: shared planning-day `earliest_departure_seconds` and
