@@ -435,3 +435,14 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   multi-seed production/road routing campaign is not part of this increment.
 - Next: fair public benchmark adapters, integrated profile comparisons,
   Numba/HiGHS profiling and API load testing.
+
+
+### Sprint 10C benchmark correction (same PR)
+
+- Initial optional CI completed successfully on small cases, but RoutePilot's
+  timed solve included Numba fixed-fleet compilation not covered by generic
+  warmup. Results therefore exceeded requested search budgets.
+- The worker now prewarms the matching CVRP/fixed-fleet signature outside
+  timed solve, reports warmup time separately, and retains budget overruns.
+  Any over-budget result is excluded from best-observed quality comparisons.
+  Verify budget compliance before claiming relative performance.
