@@ -123,3 +123,83 @@ are not reliable without a pinned machine.
 Remaining Sprint 10 work: correctly licensed public instance adapters,
 comparable open-source baselines, focused Numba/HiGHS profiling, and concurrent
 API loads. Live OSRM and German working-time compliance remain separate.
+
+
+## Sprint 10C — optional OR-Tools and PyVRP reference comparison
+
+External reference solvers are BENCHMARK-ONLY, not part of RoutePilot's backend
+or app/solver/ implementation. The optional versions in
+requirements-benchmark-optional.txt are:
+- OR-Tools 9.15.6755, Apache-2.0, https://github.com/google/or-tools
+- PyVRP 0.14.1, MIT, https://github.com/PyVRP/PyVRP
+Review each library's transitive dependencies and license obligations before
+redistribution. Neither package replaces highspy or numba.
+
+Install the optional dependencies in a local benchmark environment only:
+
+    python -m pip install -r requirements.txt
+    python -m pip install -r requirements-benchmark-optional.txt
+
+Run a comparable simple CVRP comparison:
+
+    python -m benchmarks.compare --sizes 12 25 50 --seeds 0 1 2 \
+      --solvers routepilot ortools pyvrp \
+      --budget-seconds 2 --timeout-seconds 90 --fail-on-errors \
+      --output-json reports/sprint10c/compare.json \
+      --output-csv reports/sprint10c/compare.csv
+
+A separate GitHub Actions workflow called "Sprint 10C CVRP reference comparison"
+can run a configurable multi-seed campaign after this branch is merged.
+
+### What IS comparable?
+
+- Each solver receives the same synthetic *asymmetric* distance matrix,
+  rounded once to integral metres BEFORE solving.
+- Exactly the same mandatory customers and integer per-vehicle capacities.
+- Same number of vehicles, one depot, distance-only objective.
+- Same search-budget parameter per solver. Worker startup/model-build and
+  search times are measured separately; algorithm-internal stopping can vary.
+- RoutePilot, OR-Tools and PyVRP are each checked using an independent
+  route verifier (vehicle slot, exact customer coverage, capacity, directed
+  distance from the shared matrix).
+- Result status is explicit: ok, no_solution, timeout or error. Invalid output
+  is an error, never counted as a valid solution.
+
+### What is NOT comparable yet?
+
+- Time windows, shifts, breaks, departure optimization, service duration,
+  priority-based overflow, legal compliance, road network quality and
+  multi-depot features are not part of this first reference comparison.
+- Failing to return a solution does not mathematically prove infeasibility.
+- Distance differences are relative to the **best actually observed
+  valid complete solution** among engines for the SAME size and seed;
+  these are NOT optimality gaps, benchmark record gaps or proof of quality.
+- If only one engine has a valid solution, the best-observed percentage is
+  suppressed because no comparison exists.
+- All reports identify seed, CPU environment, dependencies, measured setup/
+  solve/worker time and results. Worker peak RSS includes imports and JIT.
+- The CI smoke case is deliberately tiny; do not market it as superiority or
+  use it to extrapolate 1,000-order customer performance.
+
+Next: public CVRPLIB/Solomon adapters with documented unit normalization
+and constraints, then OR-Tools/PyVRP time-window variants, algorithm profiling,
+and actual API concurrency testing. The benchmark-only dependencies are NOT
+approved to be imported by app/solver/.
+
+
+### Budget-compliant reference comparison
+
+The initial reference smoke exposed a benchmark warm-up issue: RoutePilot's
+generic warmup did not compile its fixed-fleet CVRP signature, so 0.5-second
+benchmark cases initially reported 1.8–5.8 seconds spent in the solve.
+The worker now primes the matching fixed-fleet Numba path BEFORE timing a
+real case, and reports the time spent warming.
+
+Every result records budget_compliant. A soft allowance of the larger of
+50 ms and 10% of the requested search budget tolerates minor scheduling
+overheads. Over-budget solutions still appear as valid route solutions
+but cannot set best-observed distance or enter equal-budget percentage
+comparisons. Record the count of overruns explicitly. End-to-end worker
+startup, import and JIT compilation costs are separately visible in the
+whole-worker wall time and RSS. Run comparisons only after checking both
+feasible coverage and budget adherence.

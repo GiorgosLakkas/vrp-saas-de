@@ -1,0 +1,4 @@
+# Benchmark-only dependencies. Never import in app/solver/ or production runtime.
+# See benchmarks/README.md and independent license checks.
+ortools==9.15.6755
+pyvrp==0.14.1

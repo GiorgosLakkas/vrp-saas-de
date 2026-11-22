@@ -70,3 +70,43 @@ jobs:
           name: vrp-scaffold-beta
           path: vrp-scaffold-beta.zip
           retention-days: 30
+
+
+  optional-cvrp-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OSRM_BASE_URL: ""
+      DATABASE_PATH: /tmp/routepilot-comparison-ci.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install base and benchmark-only reference solvers
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-benchmark-optional.txt
+          python -m pip freeze > /tmp/reference-dependencies.txt
+      - name: Verify real OR-Tools and PyVRP adapters
+        run: pytest -q tests/test_compare_benchmarks.py
+      - name: Run capacity-only comparison smoke
+        run: |
+          python -m benchmarks.compare --sizes 8 12 25 --seeds 0 \
+            --solvers routepilot ortools pyvrp \
+            --budget-seconds 0.5 --timeout-seconds 60 \
+            --fail-on-errors \
+            --output-json reference-results/cvrp-smoke.json \
+            --output-csv reference-results/cvrp-smoke.csv
+      - name: Attach precise dependency versions
+        if: always()
+        run: |
+          mkdir -p reference-results
+          cp /tmp/reference-dependencies.txt reference-results/dependencies.txt 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sprint10c-cvrp-reference-smoke
+          path: reference-results/
+          retention-days: 30

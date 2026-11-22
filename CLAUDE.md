@@ -311,3 +311,24 @@ Keep this separation strict:
   customers; the manually triggered workflow covers 25..1000 with multiple
   seeds. No production SLA claim should be made from smoke data.
 - See benchmarks/README.md. Preserve all existing clean-room/solver guards.
+
+
+### Sprint 10C — external solver reference policy
+
+- benchmarks/baselines.py and benchmarks/compare.py are OPTIONAL benchmark
+  tools using OR-Tools (Apache-2.0) and PyVRP (MIT). Their pinned packages
+  are only in requirements-benchmark-optional.txt and the optional CI job.
+  NEVER import either library into app/solver/ or production API code.
+- The first valid comparison is CVRP ONLY: directed rounded integer-metre
+  distance matrices, exactly the same mandatory customers and integer
+  capacities, fixed fleet, same depot and distance-only objective.
+- The comparison excludes ArbZG breaks, shifts, waiting/time windows, overflow
+  and depot departure; unsupported constraints must NOT be silently dropped
+  from a supposedly apples-to-apples benchmark.
+- Every engine output is independently verified for exact customer coverage,
+  actual per-slot capacities and directed distance. Status no_solution
+  is NOT a proof of mathematical infeasibility. Crashes/timeouts are retained.
+- "difference_to_best_observed_pct" is the difference to the best solution
+  found among VALID runs on the SAME case, not an optimality/known-best gap.
+- The dependency-heavy CI is separate from the basic production test job.
+  Refer to benchmarks/README.md before altering benchmarking methods.
