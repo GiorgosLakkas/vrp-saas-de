@@ -62,7 +62,10 @@ def _worker(args: argparse.Namespace) -> int:
         # Explicitly warm the *fixed heterogeneous CVRP signature* too,
         # so Numba compilation is not misreported as route search latency.
         from benchmarks.baselines import solve_routepilot
-        solve_routepilot(make_case(5, 0, "capacity"), 0.05)
+        # Small budgets may end before the Numba neighborhood scanner is
+        # ever invoked. This warm-up gets an actual fixed-fleet search into
+        # the scanner and MIP repair paths before we start the timed solve.
+        solve_routepilot(make_case(12, 1731, "capacity"), 1.0)
     warmup = time.perf_counter() - warmup_start
     result = SOLVERS[args.solver](case, args.budget_seconds)
     is_valid, km = validate_result(case, result)
