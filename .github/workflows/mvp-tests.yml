@@ -99,6 +99,11 @@ jobs:
             --fail-on-errors \
             --output-json reference-results/cvrp-smoke.json \
             --output-csv reference-results/cvrp-smoke.csv
+      - name: Summarize measured RoutePilot phase timings
+        run: |
+          python -m benchmarks.phase_diagnostics \
+            --input reference-results/cvrp-smoke.json \
+            --output reference-results/phase-diagnostics.json
       - name: Attach precise dependency versions
         if: always()
         run: |
