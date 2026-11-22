@@ -405,7 +405,7 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   attempted/completed denominators and valid full-feasibility distances,
   and emits JSON/CSV with host and dependency metadata.
 - New manual GitHub workflow supports controlled 25..1000-order campaigns.
-  PR CI runs synthetic capacity smoke at 25/50/100/250 with one seed.
+  PR CI runs synthetic capacity smoke at 25/50/100/250/500/1000 with one seed.
 - Added process-contract and failure/timeout tests. CI MUST pass before merge.
 - Complete repeated large-instance campaign is NOT an automatic PR test.
   Live OSRM, Solomon/CVRPLIB, open-source solver comparisons and concurrent
