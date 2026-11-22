@@ -1,4 +1,4 @@
-name: Sprint 8 beta regression and ZIP
+name: RoutePilot regression and benchmark smoke
 on:
   push:
     branches: ['feature/sprint8-beta-2026-11']
@@ -31,6 +31,18 @@ jobs:
           PY
       - name: Run all Python tests
         run: pytest -v
+      - name: Sprint 10 synthetic benchmark smoke
+        run: |
+          python -m benchmarks.run --sizes 12 --seeds 0 \
+            --profiles capacity overflow --budget-seconds 0.2 \
+            --max-iterations 10 --output-json benchmark-results/smoke.json \
+            --output-csv benchmark-results/smoke.csv
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: sprint10-synthetic-benchmark
+          path: benchmark-results/
+          retention-days: 30
       - name: Package complete beta repository
         if: success()
         run: |
@@ -38,7 +50,7 @@ jobs:
           from pathlib import Path
           from zipfile import ZipFile, ZIP_DEFLATED
           blocked = {'.git','.venv','.pytest_cache','__pycache__',
-                     '.mypy_cache','osrm-data','data'}
+                     '.mypy_cache','osrm-data','data','benchmark-results','reports'}
           with ZipFile('vrp-scaffold-beta.zip','w',ZIP_DEFLATED) as archive:
               for f in sorted(Path('.').rglob('*')):
                   if f.is_file() and not any(part in blocked for part in f.parts) and f.name != 'vrp-scaffold-beta.zip':

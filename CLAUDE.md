@@ -273,3 +273,23 @@ Keep this separation strict:
     The search is bounded and heuristic, not a proof of continuous optimality.
     Vehicle-specific departure windows and calendar/timezone semantics remain
     future work. No-window/fixed-departure requests retain a fast path.
+
+## Sprint 10A — Performance measurement harness
+
+- Offline harness in benchmarks/fixtures.py and benchmarks/run.py only;
+  it does not change optimization logic or import commercial solvers.
+- Uses seeded *synthetic* asymmetric distance/time matrices. NOT live OSRM,
+  CVRPLIB, Solomon, or real-world German travel costs.
+- Default runner warms Numba and HiGHS outside measured cases. Each run
+  reports machine/dependency metadata, seed, profile, feasible route count,
+  serviced/unassigned counts, distance, wall and CPU time, and constraint
+  violations. The JSON/CSV outputs contain measured values only.
+- A comparison to the solver's constructed starting distance is meaningful
+  ONLY if the starting and ending solutions are both feasible and cover the
+  same orders. Never label this a gap to optimum or competitor performance.
+- Process RSS is cumulative high-water, not per-run peak memory. Synthetic
+  benchmark is not evidence of compliant German break scheduling.
+- CI runs a small synthetic smoke scenario and retains JSON+CSV artifacts.
+  Full 25..1000 seed series is a separate controlled-machine task, not CI.
+- Read benchmarks/README.md before adding reference solvers or public datasets;
+  review dataset licenses, normalization and constraint comparability first.
