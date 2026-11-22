@@ -293,3 +293,21 @@ Keep this separation strict:
   Full 25..1000 seed series is a separate controlled-machine task, not CI.
 - Read benchmarks/README.md before adding reference solvers or public datasets;
   review dataset licenses, normalization and constraint comparability first.
+
+
+### Sprint 10B benchmark process isolation
+
+- benchmarks/scale.py orchestrates per-case fresh interpreters via
+  benchmarks/worker.py. It does not change the production solver or API.
+- The worker warms HiGHS/Numba before measuring run_case. Subprocess total
+  time includes Python startup, warm-up and fixture generation.
+- worker_peak_rss_mib_including_warmup is process high-water RSS, not pure
+  solver allocations. All matrix inputs remain synthetic and asymmetric.
+- Every case has a hard wall-clock timeout and a visible outcome: ok,
+  timeout or error. Never omit failures from campaign denominators.
+- Worker BLAS/Numba thread counts are set to 1 for more interpretable
+  cross-case CPU measurements. GitHub-hosted runners are NOT pinned hardware.
+- The pull-request workflow smoke uses one seed each at 25/50/100/250
+  customers; the manually triggered workflow covers 25..1000 with multiple
+  seeds. No production SLA claim should be made from smoke data.
+- See benchmarks/README.md. Preserve all existing clean-room/solver guards.
