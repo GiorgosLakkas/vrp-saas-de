@@ -1,0 +1,75 @@
+name: Sprint 10B controlled scale benchmarks
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: "Order sizes separated by spaces (2..1000)"
+        required: true
+        default: "25 50 100 250 500 1000"
+        type: string
+      seeds:
+        description: "Integer seeds separated by spaces"
+        required: true
+        default: "0 1 2"
+        type: string
+      profiles:
+        description: "capacity time_windows mixed_shift overflow"
+        required: true
+        default: "capacity time_windows mixed_shift overflow"
+        type: string
+      budget_seconds:
+        description: "Solver budget per case (seconds)"
+        required: true
+        default: "3"
+        type: string
+      case_timeout_seconds:
+        description: "Hard per-worker timeout incl. JIT warmup (seconds)"
+        required: true
+        default: "120"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BENCH_SIZES: ${{ inputs.sizes }}
+      BENCH_SEEDS: ${{ inputs.seeds }}
+      BENCH_PROFILES: ${{ inputs.profiles }}
+      BENCH_BUDGET: ${{ inputs.budget_seconds }}
+      BENCH_TIMEOUT: ${{ inputs.case_timeout_seconds }}
+      OSRM_BASE_URL: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install offline benchmark requirements
+        run: python -m pip install -r requirements.txt
+      - name: Run isolated capacity and scheduling scale cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -f  # disable pathname globbing for space-separated CLI inputs
+          mkdir -p benchmark-results/sprint10b
+          python -m pip freeze > benchmark-results/sprint10b/dependencies.txt
+          uname -a > benchmark-results/sprint10b/runner.txt
+          python -m benchmarks.scale \
+            --sizes $BENCH_SIZES \
+            --seeds $BENCH_SEEDS \
+            --profiles $BENCH_PROFILES \
+            --budget-seconds "$BENCH_BUDGET" \
+            --case-timeout-seconds "$BENCH_TIMEOUT" \
+            --max-iterations 200 \
+            --output-json benchmark-results/sprint10b/scale.json \
+            --output-csv benchmark-results/sprint10b/scale.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sprint10b-large-scale-report
+          path: benchmark-results/sprint10b/
+          retention-days: 30
