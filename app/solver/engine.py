@@ -17,8 +17,10 @@ Rules (see CLAUDE.md):
 
 Time budget: `time_budget_seconds` (default 5.0, for web-API
 responsiveness) bounds the whole `solve()`. Neighborhood scans poll the
-deadline, so a single slow Phase 1 step cannot blow the budget; the loop
-stops slightly early to leave room for the final fallback repair.
+deadline between Python calls; a single in-flight Numba neighborhood scan,
+construction or repair setup is NOT preemptible. A requested solve budget is
+therefore a soft target, not a guaranteed hard wall timeout. The loop stops
+early to reserve time for finalization, and EngineStats records overruns.
 """
 
 from __future__ import annotations
@@ -81,6 +83,17 @@ class EngineStats:
     repairs_restored_feasibility: int = 0
     repair_seconds: float = 0.0
     elapsed_seconds: float = 0.0
+    construction_seconds: float = 0.0
+    initial_repair_seconds: float = 0.0
+    oscillator_setup_seconds: float = 0.0
+    phase1_seconds: float = 0.0
+    phase1_step_seconds: float = 0.0
+    longest_phase1_step_seconds: float = 0.0
+    phase1_steps_crossing_deadline: int = 0
+    finalization_seconds: float = 0.0
+    budget_overrun_seconds: float = 0.0
+    construction_exceeded_loop_deadline: bool = False
+    """Observational phase timings; no solver work is interrupted for profiling."""
     best_cost: float = math.inf
     initial_distance: float = math.inf
     """Routing distance (m) of the constructed starting solution."""
@@ -267,14 +280,20 @@ class SolverEngine:
         loop_deadline = hard_deadline - reserve
 
         self.stats = EngineStats()
+        t_build = time.perf_counter()
         state = self._build_state()
+        t_built = time.perf_counter()
+        self.stats.construction_seconds = t_built - t_build
+        self.stats.construction_exceeded_loop_deadline = t_built >= loop_deadline
         if cfg.repair_initial and state.true_capacity_excess() > _TOL:
             # e.g. a fixed-fleet construction that had to merge routes past a
             # vehicle's capacity: repair it before Phase 1 starts.
             budget = max(0.0, loop_deadline - time.perf_counter())
+            t_initial_repair = time.perf_counter()
             repair = restore_capacity_feasibility(
                 state, cfg.mip, time_budget_seconds=min(budget, 0.4 * cfg.time_budget_seconds)
             )
+            self.stats.initial_repair_seconds = time.perf_counter() - t_initial_repair
             self.stats.initial_repaired = True
             self.stats.repair_calls += 1
             self.stats.repair_seconds += repair.total_seconds
@@ -284,24 +303,42 @@ class SolverEngine:
         self.stats.initial_feasible = state.is_feasible()
         self.stats.penalty_weight = self._penalty_weight
         self.stats.duration_penalty_weight = self._duration_penalty_weight
+        t_osc = time.perf_counter()
         osc = Phase1Oscillator(state, cfg.phase1)
+        self.stats.oscillator_setup_seconds = time.perf_counter() - t_osc
 
         self.stats.stopped_by = "time_budget"
+        t_phase1 = time.perf_counter()
         while time.perf_counter() < loop_deadline:
             if self.stats.iterations >= cfg.max_iterations:
                 self.stats.stopped_by = "max_iterations"
                 break
 
             was_infeasible_phase = osc.phase == "infeasible"
+            t_step = time.perf_counter()
             osc.step(deadline=loop_deadline)
+            t_step_done = time.perf_counter()
+            step_seconds = t_step_done - t_step
+            self.stats.phase1_step_seconds += step_seconds
+            self.stats.longest_phase1_step_seconds = max(
+                self.stats.longest_phase1_step_seconds, step_seconds
+            )
+            if t_step <= loop_deadline < t_step_done:
+                self.stats.phase1_steps_crossing_deadline += 1
             self.stats.iterations += 1
 
             if was_infeasible_phase and osc.phase == "feasible":
                 self.stats.infeasible_phase_exits += 1
                 self.run_phase2(osc, loop_deadline)
 
+        self.stats.phase1_seconds = time.perf_counter() - t_phase1
+        t_finalize = time.perf_counter()
         result = self._finalize(osc, hard_deadline)
+        self.stats.finalization_seconds = time.perf_counter() - t_finalize
         self.stats.elapsed_seconds = time.perf_counter() - t0
+        self.stats.budget_overrun_seconds = max(
+            0.0, self.stats.elapsed_seconds - cfg.time_budget_seconds
+        )
         self.stats.best_cost = result.total_cost
         self.stats.feasible = result.is_feasible()
         return result
