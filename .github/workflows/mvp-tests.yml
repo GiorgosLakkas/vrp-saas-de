@@ -37,10 +37,18 @@ jobs:
             --profiles capacity overflow --budget-seconds 0.2 \
             --max-iterations 10 --output-json benchmark-results/smoke.json \
             --output-csv benchmark-results/smoke.csv
+      - name: Sprint 10B isolated multi-size benchmark smoke
+        run: |
+          python -m benchmarks.scale --sizes 25 50 100 250 --seeds 0 \
+            --profiles capacity --budget-seconds 0.4 \
+            --max-iterations 30 --case-timeout-seconds 90 \
+            --fail-on-errors \
+            --output-json benchmark-results/scale-smoke.json \
+            --output-csv benchmark-results/scale-smoke.csv
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: sprint10-synthetic-benchmark
+          name: sprint10-benchmark-smokes
           path: benchmark-results/
           retention-days: 30
       - name: Package complete beta repository
