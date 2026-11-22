@@ -410,3 +410,28 @@ Feature branch: `feature/sprint9-advanced-optimization`.
 - Complete repeated large-instance campaign is NOT an automatic PR test.
   Live OSRM, Solomon/CVRPLIB, open-source solver comparisons and concurrent
   API stress tests remain outside this increment.
+
+
+## Sprint 10C — capacity-only OR-Tools/PyVRP baselines (review candidate)
+
+- Base: PR #10 merged as c55bb1e1928464e87a242f0fb83bd06e06a98257.
+- Branch: feature/sprint10c-ortools-pyvrp-comparison.
+- Added optional benchmark adapters for RoutePilot, OR-Tools and PyVRP.
+  OR-Tools Apache-2.0 and PyVRP MIT, optional pinned versions only.
+- CVRP distance-only comparison normalizes all solvers onto the identical
+  integral asymmetric distance matrix, integer demands, fixed heterogeneous
+  capacities, one depot, mandatory complete service.
+- A strict independent result verifier checks per-vehicle capacity, each
+  customer exactly once and directed matrix distances. False "feasible"
+  output is a hard error. Missing solutions never count as wins.
+- Comparison reports per-solver setup/solve/whole-worker time, exact
+  feasibility statuses, worker RSS and best-OBSERVED valid-case distance
+  deltas (never global optimality gaps). Tests and CI smoke included.
+- Separate optional dependency job and manual campaign workflow. Main
+  runtime's requirements.txt stays untouched; highspy/numba retained.
+- Excludes time windows, working-time breaks, shifts, depot departure
+  optimization and overflow until semantically matched cross-solver tests.
+- CI and real adapter results MUST be checked before merge. The full
+  multi-seed production/road routing campaign is not part of this increment.
+- Next: fair public benchmark adapters, integrated profile comparisons,
+  Numba/HiGHS profiling and API load testing.
