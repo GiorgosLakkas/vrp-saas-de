@@ -82,6 +82,12 @@ class EngineStats:
     repair_calls: int = 0
     repairs_restored_feasibility: int = 0
     repair_seconds: float = 0.0
+    repair_precompute_seconds: float = 0.0
+    repair_model_seconds: float = 0.0
+    repair_highs_setup_seconds: float = 0.0
+    repair_warm_start_seconds: float = 0.0
+    repair_solver_seconds: float = 0.0
+    repair_postprocess_seconds: float = 0.0
     elapsed_seconds: float = 0.0
     construction_seconds: float = 0.0
     initial_repair_seconds: float = 0.0
@@ -237,6 +243,15 @@ class SolverEngine:
         )
         return state.build_initial_solution(self.config.initial_method)
 
+    def _record_repair_timings(self, result: MipRepairResult) -> None:
+        """Aggregate measured sub-stage times, preserving existing totals."""
+        self.stats.repair_precompute_seconds += result.precompute_seconds
+        self.stats.repair_model_seconds += result.model_seconds
+        self.stats.repair_highs_setup_seconds += result.highs_setup_seconds
+        self.stats.repair_warm_start_seconds += result.warm_start_seconds
+        self.stats.repair_solver_seconds += result.solve_seconds
+        self.stats.repair_postprocess_seconds += result.postprocess_seconds
+
     def run_phase2(
         self, osc: Phase1Oscillator, deadline: float
     ) -> Optional[MipRepairResult]:
@@ -259,6 +274,7 @@ class SolverEngine:
         )
         self.stats.repair_calls += 1
         self.stats.repair_seconds += result.total_seconds
+        self._record_repair_timings(result)
         self.stats.repairs_restored_feasibility += int(result.capacity_feasible)
         self.stats.last_repair = result
 
@@ -297,6 +313,7 @@ class SolverEngine:
             self.stats.initial_repaired = True
             self.stats.repair_calls += 1
             self.stats.repair_seconds += repair.total_seconds
+            self._record_repair_timings(repair)
             self.stats.repairs_restored_feasibility += int(repair.capacity_feasible)
             self.stats.last_repair = repair
         self.stats.initial_distance = state.routing_distance_cost
