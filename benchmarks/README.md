@@ -203,3 +203,38 @@ comparisons. Record the count of overruns explicitly. End-to-end worker
 startup, import and JIT compilation costs are separately visible in the
 whole-worker wall time and RSS. Run comparisons only after checking both
 feasible coverage and budget adherence.
+
+
+## Sprint 10D — instrumented optimization phases
+
+Run the existing 10C comparison with fixed seed/budget and summarize real
+RoutePilot phase timings:
+
+    python -m benchmarks.compare --sizes 8 12 25 --seeds 0 1 2 \
+      --solvers routepilot ortools pyvrp --budget-seconds 0.5 \
+      --timeout-seconds 90 --output-json reports/sprint10d/compare.json \
+      --output-csv reports/sprint10d/compare.csv
+    python -m benchmarks.phase_diagnostics \
+      --input reports/sprint10d/compare.json \
+      --output reports/sprint10d/phase-diagnostics.json
+
+The CI optional solver job automatically writes phase-diagnostics.json
+next to the benchmark JSON and CSV artifacts. Values come from the *actual*
+production solve path, not a substitute toy or clock estimate.
+
+EngineStats measures construction, initial repair, oscillator setup, Phase 1
+inclusive, summed and longest local-search step, finalization, repair and
+end-to-end budget overrun. Phase 1 step timings overlap Phase 1 inclusive
+and some repairs overlap initial repair, Phase 1 or finalization; **do not
+add these overlapping times as independent stage durations**.
+
+The configured solve budget remains **soft**: Python checks its deadline
+before running each compiled neighborhood scan; an ongoing Numba scan does
+not poll for cancellation. Construction and solver setup are similarly not
+preemptible. Accurate telemetry is not proof that timeout enforcement is
+fixed. A hard production SLA requires asynchronous worker isolation,
+monitoring and cancellation design, which belong to later SaaS sprints.
+
+Repeated tests on pinned hardware are still needed for reliable root-cause
+analysis. Neither the presence of timings nor passing CI demonstrates that
+RoutePilot outperforms OR-Tools/PyVRP or achieves global optimality.

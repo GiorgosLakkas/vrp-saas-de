@@ -332,3 +332,25 @@ Keep this separation strict:
   found among VALID runs on the SAME case, not an optimality/known-best gap.
 - The dependency-heavy CI is separate from the basic production test job.
   Refer to benchmarks/README.md before altering benchmarking methods.
+
+
+### Sprint 10D — soft-deadline observation and profiling
+
+- `EngineStats` now measures construction, initial repair, oscillator
+  setup, Phase 1 inclusive time, Phase 1 scan/step time, longest step,
+  finalization, and post-solve budget overrun. The stats describe actual
+  elapsed time, not a guarantee of latency control. Counters record scans
+  crossing the loop deadline and construction exhausting the loop budget.
+- Production algorithm, highspy and numba kernels are unchanged. Never
+  interpret the nominal `time_budget_seconds` as a hard timeout:
+  `local_search_step()` checks before invoking a compiled scan, not during
+  it; route construction and some HiGHS setup/finalization can also exceed
+  a soft deadline. Real hard timeouts require worker isolation.
+- `benchmarks/baselines.py` includes measured phase metrics on RoutePilot
+  comparison rows. `benchmarks/phase_diagnostics.py` summarizes **actual**
+  comparative CVRP JSON reports; do not fabricate timing data.
+- Profile outputs overlap: Phase 1 steps are a subset of Phase 1 inclusive
+  time, and repair time can occur in initial setup, Phase 1 or finalization.
+  Do not sum overlapping timings or call high-water RSS per-phase memory.
+- Benchmark-only OR-Tools/PyVRP remain outside app/solver. Reference
+  comparisons still exclude break/window/shift/overflow constraints.

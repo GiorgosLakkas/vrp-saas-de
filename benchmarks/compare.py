@@ -51,6 +51,7 @@ class Observation:
     error: str | None = None
     budget_compliant: bool | None = None
     warmup_seconds: float | None = None
+    engine_profile: dict | None = None
 
 
 def _worker(args: argparse.Namespace) -> int:
@@ -84,6 +85,7 @@ def _worker(args: argparse.Namespace) -> int:
             0.05, 0.1 * args.budget_seconds,
         ),
         warmup_seconds=warmup,
+        engine_profile=result.engine_profile,
     )
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(
@@ -146,6 +148,14 @@ def _run_one(
             if (record.warmup_seconds is None or
                 not math.isfinite(record.warmup_seconds) or record.warmup_seconds < 0):
                 raise ValueError("Missing warmup duration")
+            if record.engine_profile is not None:
+                if solver != "routepilot" or not isinstance(record.engine_profile, dict):
+                    raise ValueError("Unexpected engine profile")
+                if not all(
+                    isinstance(v, (int, float, bool, str))
+                    for v in record.engine_profile.values()
+                ):
+                    raise ValueError("Non-scalar engine profile")
             if record.status == "ok":
                 if record.distance_km is None or not math.isfinite(record.distance_km):
                     raise ValueError("Missing or nonfinite distance")
@@ -251,6 +261,7 @@ def report(observations: list[Observation], budget: float, timeout: float) -> di
             "worker_peak_rss": "whole process incl imports, model and JIT warmup",
             "comparison": "best_observed_among_budget_compliant_valid_completions_not_known_optimal",
             "budget_compliance_tolerance": "max(0.05 seconds, 10% of requested solve budget)",
+            "routepilot_engine_profile": "Measured phase timings, step duration, repair and soft budget overrun for each RoutePilot solve",
             "limitations": [
                 "No real road data, service windows, driver breaks or shift limits",
                 "OR-Tools and PyVRP are optional benchmarking dependencies",
