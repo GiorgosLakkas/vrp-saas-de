@@ -373,3 +373,21 @@ Feature branch: `feature/sprint9-advanced-optimization`.
 - Partial planning is heuristic: not all unassigned orders are necessarily
   impossible. Assignment reasons indicate the algorithm's observed failure
   or exhausted budget, not a mathematical certificate.
+
+
+## Sprint 10A — reproducible synthetic benchmark foundation (review candidate)
+
+- Sprint 9E merged via PR #8 (main merge 12cd59b234594080eb070e22a74ec3d0bbe82778),
+  the previous full CI run reported 244 passed and one optional live OSRM test skipped.
+- Feature branch: feature/sprint10a-reproducible-benchmarks.
+- Added fixture generator, offline benchmark CLI, JSON/CSV reporting, true
+  customer-partition checks, distance matrix reconciliation, and summary
+  statistics filtered by feasibility. No solver production code modified.
+- Measures solution quality, time and process RSS. Does not claim optimality
+  gaps, fair comparisons with OR-Tools/PyVRP, actual OSRM distances, or
+  operational load capacity. README details command and limitations.
+- CI smoke scenario uses tiny synthetic cases and stores actual report files.
+  Sprint 10A results are pending its own new CI run; do not reuse old test
+  counts as evidence of this branch.
+- Remaining Sprint 10: larger pinned-system runs, external public benchmark
+  adapters, fair baseline comparisons, profiling and concurrent API loads.
