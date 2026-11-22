@@ -47,7 +47,8 @@ def test_valid_canonical_tour_uses_exact_asymmetric_matrix():
 
 
 def _obs(solver, status, dist, seed=0):
-    return Observation(solver, 12, seed, status, dist, .1, .3, .6, 150.)
+    return Observation(solver, 12, seed, status, dist, .1, .3, .6, 150.,
+                       budget_compliant=status == "ok")
 
 
 def test_best_observed_not_optimality_gap_and_missing_results_counted():
@@ -71,7 +72,7 @@ def test_best_observed_not_optimality_gap_and_missing_results_counted():
     assert rp_group["errors"] == 1
     assert rp_group["comparable_case_count"] == 1
     payload = report(rows, .3, 20.)
-    assert "best_observed_among_valid" in payload["metadata"]["comparison"]
+    assert "best_observed_among_budget_compliant" in payload["metadata"]["comparison"]
     assert "optimality_gap" not in str(payload)
     assert payload["metadata"]["versions"]["numpy"]
 
@@ -97,3 +98,21 @@ def test_small_real_optional_solver_if_installed(name):
     assert result.status in ("solution", "no_solution")
     if valid:
         assert distance is not None and distance > 0.
+
+
+
+def test_over_budget_result_does_not_set_best_observed_cost():
+    rows = [
+        _obs("routepilot", "ok", 30.),
+        _obs("ortools", "ok", 60.),
+        _obs("pyvrp", "ok", 55.),
+    ]
+    rows[0].budget_compliant = False
+    detail, summary = evaluate(rows)
+    result = next(x for x in detail if x["solver"] == "routepilot")
+    assert result["distance_km"] == 30.
+    assert result["best_observed_distance_km"] == 55.
+    assert result["difference_to_best_observed_pct"] is None
+    grouped = next(x for x in summary if x["solver"] == "routepilot")
+    assert grouped["budget_overruns"] == 1
+    assert grouped["feasible_budget_compliant"] == 0
