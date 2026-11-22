@@ -76,3 +76,50 @@ solver, preserving the no-geography-in-solver architectural guardrail.
 4. Profile Numba neighborhood scans and HiGHS repair for genuine speed/quality
    improvements.
 5. Separately test API throughput, concurrent requests, and peak worker memory.
+
+
+## Sprint 10B: controlled scale measurements (isolated processes)
+
+Small local campaign:
+
+    python -m benchmarks.scale --sizes 25 50 100 --seeds 0 1 2 \
+      --profiles capacity time_windows --budget-seconds 2 \
+      --case-timeout-seconds 90 --max-iterations 150 \
+      --output-json reports/sprint10b/scale.json \
+      --output-csv reports/sprint10b/scale.csv
+
+For 25/50/100/250/500/1,000-order campaigns, open
+**Actions > Sprint 10B controlled scale benchmarks > Run workflow**
+after the Sprint 10B pull request merges into the default branch.
+Configure sizes, profiles, seeds and budget. GitHub Actions records dependency
+versions and runner kernel and uploads JSON/CSV report artifacts.
+No paid solver, OSRM or database is required for these synthetic tests.
+
+The automatic pull-request workflow runs one capacity case each at 25, 50,
+100, 250, 500 and 1,000 orders. These are **smoke tests**, not statistically credible
+scaling or service-level measurements. Larger campaigns are deliberately
+manual to avoid exhausting CI resources.
+
+Each case has a new interpreter and uses the same Sprint 10A run_case()
+function. The child warms Numba/HiGHS before measuring solve wall and CPU time.
+The parent also records elapsed subprocess time including startup, warm-up,
+fixture generation and solve. Peak RSS is the highest value for that WHOLE
+worker process including imports and warm-up, not solver-exclusive memory.
+OpenBLAS, MKL, OMP and Numba threads are fixed at one in child workers.
+
+A worker is independently terminated after its wall timeout. Every requested
+case receives a record with status ok, timeout or error. Timed-out and crashed
+runs remain in the attempted denominator; their missing distance numbers do
+not count as feasible plans. Full-feasibility distance comparisons include
+only completed fully feasible all-customer-assigned cases. Partial overflow
+reports focus on fulfilled orders and served distance, not false all-orders
+savings. Use --fail-on-errors for CI; manual campaigns retain the report
+even when some large instances time out.
+
+Compare multiple seeds under a consistent budget, dependency versions,
+hardware and revision. GitHub-hosted runners can vary, so cross-run speedups
+are not reliable without a pinned machine.
+
+Remaining Sprint 10 work: correctly licensed public instance adapters,
+comparable open-source baselines, focused Numba/HiGHS profiling, and concurrent
+API loads. Live OSRM and German working-time compliance remain separate.

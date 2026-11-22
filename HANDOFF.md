@@ -391,3 +391,22 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   counts as evidence of this branch.
 - Remaining Sprint 10: larger pinned-system runs, external public benchmark
   adapters, fair baseline comparisons, profiling and concurrent API loads.
+
+
+## Sprint 10B — isolated scale benchmarking (review candidate)
+
+- Base: Sprint 10A merged via PR #9, commit
+  3416f5d6f58ee1e8d64423473aceaab9fdad5cee.
+- Branch: feature/sprint10b-scale-benchmarks. No production solver changes.
+- New benchmarks/worker.py: one case per clean interpreter; warm HiGHS and
+  Numba, measure solve time, record worker-wide memory including warm-up.
+- New benchmarks/scale.py: handles seed/size/profile sweeps with hard wall
+  timeouts including startup, keeps errors and timeouts, reports true
+  attempted/completed denominators and valid full-feasibility distances,
+  and emits JSON/CSV with host and dependency metadata.
+- New manual GitHub workflow supports controlled 25..1000-order campaigns.
+  PR CI runs synthetic capacity smoke at 25/50/100/250/500/1000 with one seed.
+- Added process-contract and failure/timeout tests. CI MUST pass before merge.
+- Complete repeated large-instance campaign is NOT an automatic PR test.
+  Live OSRM, Solomon/CVRPLIB, open-source solver comparisons and concurrent
+  API stress tests remain outside this increment.
