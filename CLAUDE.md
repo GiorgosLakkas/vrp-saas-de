@@ -307,7 +307,7 @@ Keep this separation strict:
   timeout or error. Never omit failures from campaign denominators.
 - Worker BLAS/Numba thread counts are set to 1 for more interpretable
   cross-case CPU measurements. GitHub-hosted runners are NOT pinned hardware.
-- The pull-request workflow smoke uses one seed each at 25/50/100/250
+- The pull-request workflow smoke uses one seed each at 25/50/100/250/500/1000
   customers; the manually triggered workflow covers 25..1000 with multiple
   seeds. No production SLA claim should be made from smoke data.
 - See benchmarks/README.md. Preserve all existing clean-room/solver guards.
