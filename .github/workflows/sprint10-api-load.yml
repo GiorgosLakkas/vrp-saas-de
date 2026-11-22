@@ -1,0 +1,74 @@
+name: Sprint 10E controlled API concurrency benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      orders:
+        description: "Synthetic orders per API request (2..250)"
+        required: true
+        default: "40"
+        type: string
+      concurrencies:
+        description: "Concurrency levels separated by spaces, max 16"
+        required: true
+        default: "1 2 4 8"
+        type: string
+      requests_per_level:
+        description: "Requests for each concurrency level (up to 200 overall)"
+        required: true
+        default: "12"
+        type: string
+      solver_budget:
+        description: "Nominal solve budget seconds per request"
+        required: true
+        default: "0.5"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  api-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TEST_ORDERS: ${{ inputs.orders }}
+      TEST_CONCURRENCIES: ${{ inputs.concurrencies }}
+      TEST_REQUESTS: ${{ inputs.requests_per_level }}
+      TEST_BUDGET: ${{ inputs.solver_budget }}
+      OSRM_BASE_URL: ""
+      PYTHONHASHSEED: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      NUMBA_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install production dependencies only
+        run: python -m pip install -r requirements.txt
+      - name: Run isolated in-process FastAPI load test
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -f
+          mkdir -p api-load-results
+          python -m pip freeze > api-load-results/dependencies.txt
+          uname -a > api-load-results/runner.txt
+          python -m benchmarks.api_load \
+            --orders "$TEST_ORDERS" \
+            --concurrencies $TEST_CONCURRENCIES \
+            --requests-per-level "$TEST_REQUESTS" \
+            --solver-budget "$TEST_BUDGET" \
+            --max-iterations 100 \
+            --fail-on-errors \
+            --output-json api-load-results/measurements.json \
+            --output-csv api-load-results/measurements.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sprint10e-api-load-report
+          path: api-load-results/
+          retention-days: 30

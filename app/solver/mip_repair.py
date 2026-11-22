@@ -140,6 +140,16 @@ class MipRepairResult:
     num_cols: int = 0
     num_rows: int = 0
     solve_seconds: float = 0.0
+    precompute_seconds: float = 0.0
+    model_seconds: float = 0.0
+    highs_setup_seconds: float = 0.0
+    warm_start_seconds: float = 0.0
+    postprocess_seconds: float = 0.0
+    """Measured sub-stages of completed MIP rounds.
+
+    HiGHS time_limit applies to h.run(), NOT preprocessing/model setup.
+    total_seconds also includes state evaluation and loop orchestration.
+    """
     total_seconds: float = 0.0
     rounds: int = 1
     warm_started: bool = False
@@ -618,9 +628,14 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
             total_seconds=time.perf_counter() - t_start,
         )
 
+    t_precompute = time.perf_counter()
     cb = precompute_cost_benefit(state)
+    precompute_seconds = time.perf_counter() - t_precompute
+    t_model = time.perf_counter()
     model = _build_model(state, cb, config.a_param, config.penalty_multiplier)
+    model_seconds = time.perf_counter() - t_model
 
+    t_highs_setup = time.perf_counter()
     h = highspy.Highs()
     h.setOptionValue("output_flag", False)
     h.setOptionValue("threads", config.threads)
@@ -628,7 +643,9 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
     h.setOptionValue("time_limit", float(config.time_limit_seconds))
     h.setOptionValue("mip_rel_gap", config.mip_rel_gap)
     h.passModel(model.lp)
+    highs_setup_seconds = time.perf_counter() - t_highs_setup
 
+    t_warm = time.perf_counter()
     warm_started = False
     if config.warm_start:
         warm = _greedy_warm_start(state, cb, model, config.a_param)
@@ -636,10 +653,12 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
             hs = highspy.HighsSolution()
             hs.col_value = warm.tolist()
             warm_started = h.setSolution(hs) == highspy.HighsStatus.kOk
+    warm_start_seconds = time.perf_counter() - t_warm
 
     t_solve = time.perf_counter()
     h.run()
     solve_seconds = time.perf_counter() - t_solve
+    t_postprocess = time.perf_counter()
 
     info = h.getInfo()
     model_status = h.modelStatusToString(h.getModelStatus())
@@ -652,10 +671,15 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
         num_cols=model.lp.num_col_,
         num_rows=model.lp.num_row_,
         solve_seconds=solve_seconds,
+        precompute_seconds=precompute_seconds,
+        model_seconds=model_seconds,
+        highs_setup_seconds=highs_setup_seconds,
+        warm_start_seconds=warm_start_seconds,
         warm_started=warm_started,
     )
     if not has_solution:
         result.status = "no_solution"
+        result.postprocess_seconds = time.perf_counter() - t_postprocess
         result.total_seconds = time.perf_counter() - t_start
         return result
 
@@ -678,6 +702,7 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
     ]
 
     if not moves:  # solver chose to leave the routes untouched
+        result.postprocess_seconds = time.perf_counter() - t_postprocess
         result.total_seconds = time.perf_counter() - t_start
         return result
 
@@ -710,6 +735,7 @@ def mip_repair(state: SolverState, config: Optional[MipRepairConfig] = None) -> 
         result.excess_after = excess_after
 
     result.capacity_feasible = result.excess_after <= _TOL
+    result.postprocess_seconds = time.perf_counter() - t_postprocess
     result.total_seconds = time.perf_counter() - t_start
     return result
 
@@ -735,6 +761,13 @@ def restore_capacity_feasibility(
     last: Optional[MipRepairResult] = None
     all_moves: list[Move] = []
     total_solve = 0.0
+    stage_totals = {
+        "precompute_seconds": 0.0,
+        "model_seconds": 0.0,
+        "highs_setup_seconds": 0.0,
+        "warm_start_seconds": 0.0,
+        "postprocess_seconds": 0.0,
+    }
     rounds = 0
 
     for _ in range(config.max_rounds):
@@ -750,6 +783,8 @@ def restore_capacity_feasibility(
         first = first or res
         last = res
         total_solve += res.solve_seconds
+        for field in stage_totals:
+            stage_totals[field] += getattr(res, field)
         all_moves.extend(res.moves)
 
         if res.capacity_feasible or res.status in ("already_feasible", "no_target_routes"):
@@ -779,6 +814,8 @@ def restore_capacity_feasibility(
     last.rounds = rounds
     last.total_seconds = time.perf_counter() - t_start
     last.solve_seconds = total_solve
+    for field, duration in stage_totals.items():
+        setattr(last, field, duration)
     return last
 
 

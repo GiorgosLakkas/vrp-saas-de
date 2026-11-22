@@ -354,3 +354,23 @@ Keep this separation strict:
   Do not sum overlapping timings or call high-water RSS per-phase memory.
 - Benchmark-only OR-Tools/PyVRP remain outside app/solver. Reference
   comparisons still exclude break/window/shift/overflow constraints.
+
+
+### Sprint 10E — API concurrency and HiGHS repair diagnostics
+
+- benchmarks/api_load.py exercises the real FastAPI app using httpx
+  ASGITransport with deterministic, synthetic offline requests. Benchmarks
+  must use a temporary DATABASE_PATH and no live OSRM or personal data.
+- The concurrency results include attempted/valid/failed responses,
+  p50/p95/p99 latency and throughput, but are IN-PROCESS only: no uvicorn,
+  networking, reverse proxy, distributed workers or customer tenancy.
+- benchmarks/README.md documents manual workflow inputs, reproducibility,
+  and why there is no production SLA or hard timeout guarantee.
+- app/solver/mip_repair.py now records six timing stages inside each
+  HiGHS repair round; app/solver/engine.py aggregates them into EngineStats.
+  Benchmark comparison and phase diagnostics export real values.
+- No optimization objective or move constraints were changed, and highspy
+  and numba remain the only production solver dependencies.
+- The MIP stage instrumentation is observational: it does not fix the
+  phase-2 deadline overrun in issue #12; do not advertise full deadline
+  enforcement or production-load readiness.
