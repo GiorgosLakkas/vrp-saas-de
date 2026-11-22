@@ -238,3 +238,67 @@ monitoring and cancellation design, which belong to later SaaS sprints.
 Repeated tests on pinned hardware are still needed for reliable root-cause
 analysis. Neither the presence of timings nor passing CI demonstrates that
 RoutePilot outperforms OR-Tools/PyVRP or achieves global optimality.
+
+
+## Sprint 10E — concurrent FastAPI request and MIP-stage measurements
+
+Use the synthetic, **offline, in-process** ASGI concurrency harness:
+
+    python -m benchmarks.api_load \
+      --orders 20 --seed 42 \
+      --concurrencies 1 2 4 --requests-per-level 8 \
+      --solver-budget 0.25 --max-iterations 40 \
+      --fail-on-errors \
+      --output-json reports/sprint10e/load.json \
+      --output-csv reports/sprint10e/load.csv
+
+The benchmark runs the real FastAPI validation, offline routing matrix,
+optimization, response serialization and SQLite persistence using the
+httpx ASGITransport client. It isolates every campaign in a temporary
+SQLite database. It does NOT connect to real OSRM or make real HTTP
+network requests. Source addresses are synthetic Munich-area points,
+NOT real customer data.
+
+The JSON/CSV report exposes each status code, outcome, response integrity,
+per-request end-to-end latency, solver-reported solve time, throughput and
+p50/p95/p99 latency. The verifier rejects missing/duplicated order IDs,
+non-dispatchable navigation links, capacity inconsistencies reported as
+feasible and mismatched served distance. A failed response is included
+in attempted requests, not quietly excluded from latency statistics.
+
+For a bigger controlled run after the PR is merged, use GitHub Actions:
+"Sprint 10E controlled API concurrency benchmark", with configurable
+order count, concurrency and requests per level. A tiny one-seed smoke
+load is also part of regular PR CI. Run larger campaigns only on
+controlled hardware; GitHub-hosted runners are variable.
+
+**This is not a production load test.** ASGITransport runs in process,
+not through uvicorn, reverse proxy, network/TLS, external OSRM, managed
+database, queues, authentication or a multi-tenant setup. An async timeout
+cannot hard-preempt an already-running Numba/HiGHS call. Compare concurrency
+levels on the same machine, with a pinned revision and multiple repetitions;
+do not promise production RPS, SLA or latency based on these results.
+
+### Repair breakdown
+
+Sprint 10D found 1.322 seconds of Phase 2 repair in a nominal
+0.5-second 12-order test, versus 0.006 seconds summed local search steps.
+Sprint 10E instruments each MIP repair round as:
+- precompute_cost_benefit() (Numba JIT cost may occur here)
+- HiGHS model construction
+- Highs() object/options/passModel setup
+- greedy warm-start creation/setSolution
+- h.run() (the actual solver time limit)
+- postprocessing and state revalidation
+
+EngineStats aggregates all rounds and the compare/phase_diagnostics
+reports now record the actual stages. Timings contain no fabricated
+benchmarks, and their total can differ from overall repair wall time
+because additional evaluation and orchestration occurs outside these
+sub-stages.
+
+**Issue #12 is not closed:** the nominal solve limit remains soft;
+future changes need a measured root cause, safe cancellation and
+regression evidence. The complete multi-seed scale series, live OSRM
+validation, comparable VRPTW reference results and production concurrency
+testing remain outstanding.
