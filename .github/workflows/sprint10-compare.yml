@@ -1,0 +1,67 @@
+name: Sprint 10C CVRP reference comparison
+on:
+  workflow_dispatch:
+    inputs:
+      sizes:
+        description: "Space-separated customer sizes (2..1000)"
+        required: true
+        default: "12 25 50 100"
+        type: string
+      seeds:
+        description: "Space-separated integer seeds"
+        required: true
+        default: "0 1 2"
+        type: string
+      budget_seconds:
+        description: "Per-solver search budget in seconds"
+        required: true
+        default: "2"
+        type: string
+      timeout_seconds:
+        description: "Whole worker hard timeout incl. imports/warmup"
+        required: true
+        default: "90"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SIZES: ${{ inputs.sizes }}
+      SEEDS: ${{ inputs.seeds }}
+      BUDGET: ${{ inputs.budget_seconds }}
+      TIMEOUT: ${{ inputs.timeout_seconds }}
+      OSRM_BASE_URL: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install production and optional benchmark dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-benchmark-optional.txt
+      - name: Compare all engines on identical integer asymmetric CVRP
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -f
+          mkdir -p reference-results
+          python -m pip freeze > reference-results/dependencies.txt
+          uname -a > reference-results/runner.txt
+          python -m benchmarks.compare --sizes $SIZES --seeds $SEEDS \
+            --solvers routepilot ortools pyvrp \
+            --budget-seconds "$BUDGET" --timeout-seconds "$TIMEOUT" \
+            --output-json reference-results/compare.json \
+            --output-csv reference-results/compare.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sprint10c-cvrp-comparison
+          path: reference-results/
+          retention-days: 30
