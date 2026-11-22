@@ -49,16 +49,21 @@ class Observation:
     worker_wall_seconds: float
     worker_peak_rss_mib_including_warmup: float | None
     error: str | None = None
+    budget_compliant: bool | None = None
+    warmup_seconds: float | None = None
 
 
 def _worker(args: argparse.Namespace) -> int:
     case = make_case(args.size, args.seed, "capacity")
     start = time.perf_counter()
-    from app.solver.engine import warmup_solver
-    # Warm compiled RoutePilot local search outside the solve timer.
+    warmup_start = time.perf_counter()
     if args.solver == "routepilot":
-        warmup_solver()
-    setup_start = time.perf_counter()
+        # Generic warmup_solver() compiles flexible-fleet kernels only.
+        # Explicitly warm the *fixed heterogeneous CVRP signature* too,
+        # so Numba compilation is not misreported as route search latency.
+        from benchmarks.baselines import solve_routepilot
+        solve_routepilot(make_case(5, 0, "capacity"), 0.05)
+    warmup = time.perf_counter() - warmup_start
     result = SOLVERS[args.solver](case, args.budget_seconds)
     is_valid, km = validate_result(case, result)
     observation = Observation(
@@ -69,6 +74,13 @@ def _worker(args: argparse.Namespace) -> int:
         solve_seconds=result.solve_seconds,
         worker_wall_seconds=time.perf_counter() - start,
         worker_peak_rss_mib_including_warmup=process_peak_rss_mib(),
+        # An allowance covers minimal process-scheduling overhead, but
+        # multi-second overruns remain explicitly disqualified from
+        # equal-budget quality comparisons.
+        budget_compliant=result.solve_seconds <= args.budget_seconds + max(
+            0.05, 0.1 * args.budget_seconds,
+        ),
+        warmup_seconds=warmup,
     )
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(
@@ -126,6 +138,11 @@ def _run_one(
             for key in (record.setup_seconds, record.solve_seconds, record.worker_wall_seconds):
                 if key is None or not math.isfinite(key) or key < 0:
                     raise ValueError("Missing or invalid timings")
+            if not isinstance(record.budget_compliant, bool):
+                raise ValueError("Missing budget compliance measurement")
+            if (record.warmup_seconds is None or
+                not math.isfinite(record.warmup_seconds) or record.warmup_seconds < 0):
+                raise ValueError("Missing warmup duration")
             if record.status == "ok":
                 if record.distance_km is None or not math.isfinite(record.distance_km):
                     raise ValueError("Missing or nonfinite distance")
@@ -154,7 +171,8 @@ def evaluate(observations: list[Observation]) -> tuple[list[dict], list[dict]]:
     detail: list[dict] = []
     for (size, seed), records in sorted(by_case.items()):
         feasible = [x.distance_km for x in records
-                    if x.status == "ok" and x.distance_km is not None]
+                    if x.status == "ok" and x.budget_compliant is True
+                    and x.distance_km is not None]
         best = min(feasible) if feasible else None
         valid_count = len(feasible)
         for obs in records:
@@ -165,6 +183,7 @@ def evaluate(observations: list[Observation]) -> tuple[list[dict], list[dict]]:
             row["difference_to_best_observed_pct"] = (
                 100. * (obs.distance_km / best - 1.)
                 if (valid_count >= 2 and obs.status == "ok"
+                    and obs.budget_compliant is True
                     and best is not None and best > 0) else None
             )
             row["number_of_valid_solvers_for_case"] = valid_count
@@ -179,6 +198,12 @@ def evaluate(observations: list[Observation]) -> tuple[list[dict], list[dict]]:
         summary.append({
             "solver": solver, "customers": size, "attempts": len(records),
             "feasible_completed": len(good),
+            "feasible_budget_compliant": sum(
+                x["budget_compliant"] is True for x in good
+            ),
+            "budget_overruns": sum(
+                x.budget_compliant is False for x in records
+            ),
             "no_solution": sum(x.status == "no_solution" for x in records),
             "errors": sum(x.status == "error" for x in records),
             "timeouts": sum(x.status == "timeout" for x in records),
@@ -221,11 +246,13 @@ def report(observations: list[Observation], budget: float, timeout: float) -> di
             "hard_timeout_seconds_per_worker": timeout,
             "wall_clock": "setup+solve within worker; total worker includes imports/warmup",
             "worker_peak_rss": "whole process incl imports, model and JIT warmup",
-            "comparison": "best_observed_among_valid_completions_not_known_optimal",
+            "comparison": "best_observed_among_budget_compliant_valid_completions_not_known_optimal",
+            "budget_compliance_tolerance": "max(0.05 seconds, 10% of requested solve budget)",
             "limitations": [
                 "No real road data, service windows, driver breaks or shift limits",
                 "OR-Tools and PyVRP are optional benchmarking dependencies",
                 "Different algorithms may use runtime budgets differently",
+                "Over-budget solutions are recorded but excluded from distance comparisons",
                 "No global optimality guarantee or statistically significant speed claim",
                 "Each solver gets the same rounded matrix, mandatory orders and capacities",
                 "No-solution does not establish mathematical infeasibility",
