@@ -24,6 +24,9 @@ SCALAR_TIMINGS = (
     "oscillator_setup_seconds", "phase1_seconds",
     "phase1_step_seconds", "longest_phase1_step_seconds",
     "finalization_seconds", "repair_seconds", "budget_overrun_seconds",
+    "repair_precompute_seconds", "repair_model_seconds",
+    "repair_highs_setup_seconds", "repair_warm_start_seconds",
+    "repair_solver_seconds", "repair_postprocess_seconds",
 )
 
 
@@ -113,6 +116,12 @@ def main(argv: list[str] | None = None) -> int:
               f"steps_total={row['median_phase1_step_seconds']:.4f}s "
               f"longest_step={row['median_longest_phase1_step_seconds']:.4f}s "
               f"repairs={row['median_repair_seconds']:.4f}s "
+              f"(pre={row['median_repair_precompute_seconds']:.4f}s "
+              f"model={row['median_repair_model_seconds']:.4f}s "
+              f"setup={row['median_repair_highs_setup_seconds']:.4f}s "
+              f"warm={row['median_repair_warm_start_seconds']:.4f}s "
+              f"HiGHS={row['median_repair_solver_seconds']:.4f}s "
+              f"post={row['median_repair_postprocess_seconds']:.4f}s) "
               f"finalize={row['median_finalization_seconds']:.4f}s")
     return 0
 
