@@ -303,6 +303,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if len(args.sizes) * len(args.seeds) * len(args.profiles) > 240:
+        raise SystemExit("Maximum 240 benchmark cases per campaign")
     if (
         not args.sizes or any(n < 2 or n > 1000 for n in args.sizes)
         or not args.seeds or any(seed < 0 for seed in args.seeds)
