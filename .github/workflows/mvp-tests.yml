@@ -31,6 +31,14 @@ jobs:
           PY
       - name: Run all Python tests
         run: pytest -v
+      - name: Sprint 10E in-process API concurrency smoke
+        run: |
+          python -m benchmarks.api_load \
+            --orders 12 --seed 42 --concurrencies 1 2 4 \
+            --requests-per-level 3 --solver-budget 0.2 \
+            --max-iterations 12 --fail-on-errors \
+            --output-json benchmark-results/api-load-smoke.json \
+            --output-csv benchmark-results/api-load-smoke.csv
       - name: Sprint 10 synthetic benchmark smoke
         run: |
           python -m benchmarks.run --sizes 12 --seeds 0 \
