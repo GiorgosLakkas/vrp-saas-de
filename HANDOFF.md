@@ -470,3 +470,28 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   optimized data packing, or worker-level hard cancellation. Follow with
   external CVRP benchmark campaigns and Sprint 10E API concurrency tests.
 - Branch CI must be green before merging.
+
+
+## Sprint 10E — API concurrency and MIP sub-stage profiling (review candidate)
+
+- Base: PR #13 merged into main at
+  75dee53b992c855ed79c50f10947de7ccab51bb8.
+- Branch: feature/sprint10e-api-load-and-repair-profiling.
+- New benchmarks/api_load.py runs real FastAPI optimize requests through
+  in-process httpx ASGITransport (request parsing, synthetic offline routing
+  matrix, Numba/HiGHS optimization, route responses and SQLite persistence).
+  Temporary database isolation prevents modifying real profiles/runs.
+- Measures response success/failure, route ID integrity, served-only distance,
+  nominal solver latency, real end-to-end p50/p95/p99 and throughput.
+  Regular CI uses a small concurrent smoke; a manual workflow supports
+  larger campaigns and exports JSON/CSV artifacts.
+- MIP repair now captures precompute, model creation, Highs setup,
+  warm-start, h.run and postprocess timings per round. EngineStats aggregates,
+  and RoutePilot comparison/phase diagnostics persist measured breakdowns.
+- No commercial solver, paid infrastructure or production routing-algorithm
+  modifications. The work remains a review candidate until PR CI is green.
+- **Not product-ready**: these are process-local, offline tests only, not
+  realistic uvicorn/OSRM/managed-DB traffic. The Phase-2 soft deadline
+  overrun tracked in issue #12 is still open. More controlled tests, strong
+  latency enforcement and real German pilot data are needed before declaring
+  Sprint 10 performance engineering complete or production SLAs met.
