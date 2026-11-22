@@ -110,7 +110,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"n={row['customers']} budget_overruns={row['budget_overruns']}/"
               f"{row['attempts']} construction={row['median_construction_seconds']:.4f}s "
               f"phase1={row['median_phase1_seconds']:.4f}s "
+              f"steps_total={row['median_phase1_step_seconds']:.4f}s "
               f"longest_step={row['median_longest_phase1_step_seconds']:.4f}s "
+              f"repairs={row['median_repair_seconds']:.4f}s "
               f"finalize={row['median_finalization_seconds']:.4f}s")
     return 0
 
