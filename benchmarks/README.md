@@ -185,3 +185,21 @@ Next: public CVRPLIB/Solomon adapters with documented unit normalization
 and constraints, then OR-Tools/PyVRP time-window variants, algorithm profiling,
 and actual API concurrency testing. The benchmark-only dependencies are NOT
 approved to be imported by app/solver/.
+
+
+### Budget-compliant reference comparison
+
+The initial reference smoke exposed a benchmark warm-up issue: RoutePilot's
+generic warmup did not compile its fixed-fleet CVRP signature, so 0.5-second
+benchmark cases initially reported 1.8–5.8 seconds spent in the solve.
+The worker now primes the matching fixed-fleet Numba path BEFORE timing a
+real case, and reports the time spent warming.
+
+Every result records budget_compliant. A soft allowance of the larger of
+50 ms and 10% of the requested search budget tolerates minor scheduling
+overheads. Over-budget solutions still appear as valid route solutions
+but cannot set best-observed distance or enter equal-budget percentage
+comparisons. Record the count of overruns explicitly. End-to-end worker
+startup, import and JIT compilation costs are separately visible in the
+whole-worker wall time and RSS. Run comparisons only after checking both
+feasible coverage and budget adherence.
