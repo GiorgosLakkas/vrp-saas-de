@@ -39,7 +39,7 @@ jobs:
             --output-csv benchmark-results/smoke.csv
       - name: Sprint 10B isolated multi-size benchmark smoke
         run: |
-          python -m benchmarks.scale --sizes 25 50 100 250 --seeds 0 \
+          python -m benchmarks.scale --sizes 25 50 100 250 500 1000 --seeds 0 \
             --profiles capacity --budget-seconds 0.4 \
             --max-iterations 30 --case-timeout-seconds 90 \
             --fail-on-errors \
