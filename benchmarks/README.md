@@ -96,7 +96,7 @@ versions and runner kernel and uploads JSON/CSV report artifacts.
 No paid solver, OSRM or database is required for these synthetic tests.
 
 The automatic pull-request workflow runs one capacity case each at 25, 50,
-100 and 250 orders. These are **smoke tests**, not statistically credible
+100, 250, 500 and 1,000 orders. These are **smoke tests**, not statistically credible
 scaling or service-level measurements. Larger campaigns are deliberately
 manual to avoid exhausting CI resources.
 
