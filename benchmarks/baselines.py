@@ -27,6 +27,7 @@ class ReferenceResult:
     routes: list[tuple[int, list[int]]]
     setup_seconds: float
     solve_seconds: float
+    engine_profile: dict | None = None
 
 
 def normalized_cvrp(case: BenchmarkCase) -> tuple[np.ndarray, np.ndarray, list[int]]:
@@ -74,6 +75,22 @@ def solve_routepilot(case: BenchmarkCase, budget: float) -> ReferenceResult:
         routes=[(slot, list(route)) for slot, route in enumerate(state.routes)
                 if len(route) > 2],
         setup_seconds=setup, solve_seconds=elapsed,
+        engine_profile={
+            "construction_seconds": engine.stats.construction_seconds,
+            "initial_repair_seconds": engine.stats.initial_repair_seconds,
+            "oscillator_setup_seconds": engine.stats.oscillator_setup_seconds,
+            "phase1_seconds": engine.stats.phase1_seconds,
+            "phase1_step_seconds": engine.stats.phase1_step_seconds,
+            "longest_phase1_step_seconds": engine.stats.longest_phase1_step_seconds,
+            "phase1_steps_crossing_deadline": engine.stats.phase1_steps_crossing_deadline,
+            "finalization_seconds": engine.stats.finalization_seconds,
+            "repair_seconds": engine.stats.repair_seconds,
+            "repair_calls": engine.stats.repair_calls,
+            "iterations": engine.stats.iterations,
+            "stopped_by": engine.stats.stopped_by,
+            "construction_exceeded_loop_deadline": engine.stats.construction_exceeded_loop_deadline,
+            "budget_overrun_seconds": engine.stats.budget_overrun_seconds,
+        },
     )
 
 
