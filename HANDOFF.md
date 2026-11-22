@@ -446,3 +446,27 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   timed solve, reports warmup time separately, and retains budget overruns.
   Any over-budget result is excluded from best-observed quality comparisons.
   Verify budget compliance before claiming relative performance.
+
+
+## Sprint 10D — phase timing instrumentation (review candidate)
+
+- Baseline: PR #11 merged as `c067ca43e6fff5be7c74c91a652c7d56d246b58e`.
+  Time-limit tracking issue: https://github.com/GiorgosLakkas/vrp-saas-de/issues/12
+- Branch: `feature/sprint10d-solver-phase-profiling`. No solver objective
+  changes and no new commercial dependencies.
+- Added observational `EngineStats` phase timings for construction, initial
+  repair, oscillator setup, Phase 1, longest Phase 1 step, repair, finalization
+  and total solve budget overrun. Separately counts constructions or steps
+  that cross the loop deadline. Existing `repair_seconds` remains.
+- `benchmarks/baselines.py` passes the measured phase profile into RoutePilot
+  reference results; `benchmarks/compare.py` records it per case, and
+  `benchmarks/phase_diagnostics.py` validates and summarizes real reported
+  measurements. CI emits phase-diagnostics.json with CVRP smoke artifacts.
+- Important: a Numba scan already started cannot be preempted by the current
+  Python deadline check. This is a **soft** solve budget, not a hard SLA.
+  Repair/setup can also cross a deadline; do not claim timeout fixed.
+- Next: use fresh CI phase data to identify why the 12-order seed-0 case
+  exceeded its budget, then decide whether to add bounded Numba polling,
+  optimized data packing, or worker-level hard cancellation. Follow with
+  external CVRP benchmark campaigns and Sprint 10E API concurrency tests.
+- Branch CI must be green before merging.
