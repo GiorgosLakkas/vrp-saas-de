@@ -36,7 +36,7 @@ import time
 from typing import Awaitable, Callable, Literal, Optional
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, model_validator
 
 from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_geometry_ex
@@ -317,6 +317,13 @@ async def optimize(
     osrm_base_url: str = Depends(get_osrm_base_url),
     matrix_provider: MatrixProvider = Depends(get_matrix_provider),
 ) -> OptimizationResponse:
+    return await _optimize(request, osrm_base_url, matrix_provider)
+
+
+async def _optimize(
+    request: OptimizationRequest, osrm_base_url: str, matrix_provider: MatrixProvider,
+    *, force_isolated: bool = False, persist: bool = True,
+) -> OptimizationResponse:
     t_request = time.perf_counter()
     cfg = request.solver_config
     orders = request.orders
@@ -363,7 +370,7 @@ async def optimize(
     ]
     t_solve = time.perf_counter()
     overflow_result = None
-    isolated = isolated_enabled()
+    isolated = force_isolated or isolated_enabled()
     remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
     # Reserve active time for result serialization and worker exit. The
     # algorithm still receives a soft budget; the parent enforces the cap.
@@ -536,13 +543,56 @@ async def optimize(
     )
     # Persist successful calculations with full request/response snapshots.
     # SQLite I/O runs off the async event loop and is isolated from the solver.
+    if persist:
+        await _persist_optimization(request, response.model_dump(mode="json"))
+    return response
+
+
+async def _persist_optimization(request, result):
     await asyncio.to_thread(
         db.add_run,
         request.scenario_name or request.depot.address or "Daily plan",
         request.model_dump(mode="json"),
-        response.model_dump(mode="json"),
+        result,
     )
-    return response
+
+
+def _job_manager(http_request: Request):
+    manager = getattr(http_request.app.state, "optimization_jobs", None)
+    if manager is None or not isolated_enabled():
+        raise HTTPException(503, "Optimization jobs require isolated worker mode")
+    return manager
+
+
+@router.post("/optimization-jobs", status_code=202)
+async def submit_optimization_job(
+    request: OptimizationRequest, http_request: Request,
+    osrm_base_url: str = Depends(get_osrm_base_url),
+    matrix_provider: MatrixProvider = Depends(get_matrix_provider),
+):
+    manager = _job_manager(http_request)
+
+    async def execute():
+        result = await _optimize(
+            request, osrm_base_url, matrix_provider,
+            force_isolated=True, persist=False,
+        )
+        return result.model_dump(mode="json")
+
+    async def persist_result(result):
+        await _persist_optimization(request, result)
+
+    return manager.submit(execute, persist_result).snapshot()
+
+
+@router.get("/optimization-jobs/{job_id}")
+async def get_optimization_job(job_id: str, http_request: Request):
+    return _job_manager(http_request).get(job_id).snapshot()
+
+
+@router.delete("/optimization-jobs/{job_id}")
+async def cancel_optimization_job(job_id: str, http_request: Request):
+    return _job_manager(http_request).cancel(job_id).snapshot()
 
 
 @router.get("/demo-scenario", response_model=OptimizationRequest)
