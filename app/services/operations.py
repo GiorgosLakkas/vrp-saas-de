@@ -4,6 +4,7 @@ import os
 import time
 import threading
 import json
+from contextlib import closing
 
 from app.services import storage
 
@@ -87,11 +88,8 @@ def database_ready():
         else:
             import sqlite3
             path = storage.database_path().resolve()
-            with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=1) as conn:
-                try:
-                    rows = conn.execute("SELECT version FROM routepilot_schema_migrations ORDER BY version").fetchall()
-                finally:
-                    conn.close()
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=1)) as conn:
+                rows = conn.execute("SELECT version FROM routepilot_schema_migrations ORDER BY version").fetchall()
         return [row[0] for row in rows] == list(range(1,storage.SCHEMA_VERSION+1))
     except Exception:
         return False
