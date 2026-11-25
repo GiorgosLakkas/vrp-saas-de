@@ -4,12 +4,10 @@ import os
 import time
 import threading
 import json
-from pathlib import Path
-from urllib.parse import urlsplit
 
 from app.services import storage
 
-logger = logging.getLogger("routepilot.operations")
+logger = logging.getLogger("uvicorn.error")
 GROUPS = {"optimize", "optimization-jobs", "evaluate-routes", "geocode-orders",
           "profiles", "runs", "scenarios", "company", "insights", "auth", "health", "ready"}
 
@@ -67,7 +65,8 @@ class RequestMetrics:
             await self.app(scope, receive, capture)
         finally:
             elapsed = time.monotonic() - started
-            metrics = getattr(scope["app"].state, "metrics", None)
+            application = scope.get("app")
+            metrics = getattr(getattr(application, "state", None), "metrics", None)
             if metrics is not None:
                 metrics.record(category, status, elapsed)
             if os.environ.get("ROUTEPILOT_OPERATIONS_LOG", "0") == "1":
