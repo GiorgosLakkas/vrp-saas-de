@@ -43,6 +43,9 @@ from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_
 from app.services.geocoding import geocode_address, GeocodingError
 from app.services.navigation import google_maps_leg_urls
 from app.services.overflow import plan_heterogeneous_overflow
+from app.services.solver_worker import (
+    WorkerBusy, WorkerError, WorkerTimeout, isolated_enabled, run_isolated,
+)
 from app import db
 from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
@@ -100,7 +103,9 @@ class Order(BaseModel):
 class SolverConfigIn(BaseModel):
     max_iterations: int = Field(default=1500, ge=1, le=1_000_000)
     time_limit_seconds: float = Field(default=5.0, gt=0.0, le=60.0)
-    """Budget for the WHOLE request (matrix fetch + solve)."""
+    """Soft matrix/solve budget; isolated mode enforces remaining active worker time.
+    Worker startup, geometry, serialization and persistence are separate overhead.
+    """
     a_param: Literal[1, 2] = 2
     """Phase 2 micro-surgery: max customers moved out of / into a route per round."""
     enforce_arbzg_breaks: bool = False
@@ -292,6 +297,20 @@ def get_matrix_provider() -> MatrixProvider:
 # --------------------------------------------------------------------------
 
 
+async def _execute_isolated(kind, args, kwargs, execution_seconds):
+    try:
+        return await run_isolated(
+            kind, args, kwargs, execution_seconds=execution_seconds,
+        )
+    except WorkerTimeout as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except WorkerBusy as exc:
+        raise HTTPException(status_code=503, detail=str(exc),
+                            headers={"Retry-After": "1"}) from exc
+    except WorkerError as exc:
+        raise HTTPException(status_code=503, detail="Solver worker failed") from exc
+
+
 @router.post("/optimize", response_model=OptimizationResponse)
 async def optimize(
     request: OptimizationRequest,
@@ -344,22 +363,33 @@ async def optimize(
     ]
     t_solve = time.perf_counter()
     overflow_result = None
+    isolated = isolated_enabled()
+    remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
+    # Reserve active time for result serialization and worker exit. The
+    # algorithm still receives a soft budget; the parent enforces the cap.
+    worker_soft_budget = max(0.001, remaining * 0.8)
     if overflow:
         # Fixed real vehicle slots. Never optimize discarded orders as if
         # additional vehicles were available, and never fabricate an ETA.
         deadline = time.perf_counter() + max(
             0.05, cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
         )
-        overflow_result = await asyncio.to_thread(
-            plan_heterogeneous_overflow,
+        overflow_args = (
             distance, duration, demands, service, earliest, latest,
             [v.capacity for v in vehicles_by_capacity], slot_shifts,
             [o.priority for o in orders], cfg.enforce_arbzg_breaks,
             cfg.earliest_departure_seconds, cfg.latest_departure_seconds,
-            deadline,
         )
+        if isolated:
+            overflow_result = await _execute_isolated(
+                "overflow", overflow_args, {"budget_seconds": worker_soft_budget},
+                remaining,
+            )
+        else:
+            overflow_result = await asyncio.to_thread(
+                plan_heterogeneous_overflow, *overflow_args, deadline,
+            )
         state = overflow_result.state
-        engine = None
         warnings.append(
             f"Total demand ({total_demand:g}) exceeds total fleet capacity ({total_capacity:g}); "
             f"{len(overflow_result.unassigned)} order(s) are {UNASSIGNED}. "
@@ -373,23 +403,29 @@ async def optimize(
         shifts = [v.max_shift_seconds for v in request.vehicles if v.max_shift_seconds is not None]
         max_shift = min(shifts) if shifts else NO_SHIFT_LIMIT_SECONDS
         mixed_shifts = len(set(slot_shifts)) > 1
-        remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
-        engine = SolverEngine(
-            distance, duration, demands, service, max(capacities), max_shift,
+        fixed_args = (distance, duration, demands, service, max(capacities), max_shift)
+        fixed_kwargs = dict(
             earliest_arrival=earliest, latest_arrival=latest,
             route_capacities=[v.capacity for v in vehicles_by_capacity],
             route_shift_limits=slot_shifts if mixed_shifts else None,
             departure_min=cfg.earliest_departure_seconds,
             departure_max=cfg.latest_departure_seconds,
             config=EngineConfig(
-                time_budget_seconds=max(0.1, remaining),
+                time_budget_seconds=worker_soft_budget if isolated else max(0.1, remaining),
                 max_iterations=cfg.max_iterations,
                 phase1=Phase1Config(seed=0),
                 mip=MipRepairConfig(a_param=cfg.a_param, time_limit_seconds=0.25),
                 enforce_arbzg_breaks=cfg.enforce_arbzg_breaks,
             ),
         )
-        state = await asyncio.to_thread(engine.solve)
+        if isolated:
+            state, initial_distance = await _execute_isolated(
+                "fixed", fixed_args, fixed_kwargs, remaining,
+            )
+        else:
+            engine = SolverEngine(*fixed_args, **fixed_kwargs)
+            state = await asyncio.to_thread(engine.solve)
+            initial_distance = engine.stats.initial_distance
 
     solve_ms = (time.perf_counter() - t_solve) * 1000.0
     route_loads = [state.route_load(r) for r in state.routes]
@@ -476,7 +512,7 @@ async def optimize(
         optimized_km = sum(r.total_distance_km for r in routes_out)
         initial_km = optimized_km
     else:
-        initial_km = engine.stats.initial_distance / 1000.0
+        initial_km = initial_distance / 1000.0
         optimized_km = served_km
     savings = 100.0 * (initial_km - optimized_km) / initial_km if initial_km > 0 else 0.0
     if not math.isfinite(savings):
