@@ -432,3 +432,32 @@ Keep this separation strict:
 - Dashboard and synchronous endpoint remain unchanged. Do not expose job
   endpoints publicly before authentication/authorization and tenant isolation.
   No new dependencies or paid infrastructure.
+
+
+### Sprint 11C — database foundation (SQLite and PostgreSQL)
+
+- app/db.py is the stable repository API for fleet profiles and optimization
+  history. app/services/storage.py owns DB connections, SQL parameter adaptation
+  and schema initialization. No database logic belongs in solver modules.
+- SQLite remains the default (DATABASE_PATH), with existing IDs and JSON
+  snapshots preserved by transactional adoption of the legacy schema into
+  version 1. Unknown versions and incompatible legacy tables fail rather
+  than being silently stamped. Back up existing files before upgrading.
+- Set ROUTEPILOT_DATABASE_URL to an explicit postgresql:// or postgres://
+  connection URL to select PostgreSQL. Use an environment variable or secret
+  manager, never commit real credentials. No silent SQLite fallback on failure.
+  PostgreSQL support uses psycopg 3. The schema is initialized on first access.
+- Both backends retain the existing 25-run global history and profile API.
+  Transactions roll back on failure. PostgreSQL run-history writes are
+  serialized by a transaction-level advisory lock; schema initialization
+  is also serialized. Connections are short-lived, not pooled.
+- Switching backend does NOT copy existing SQLite data. A production data
+  transfer, backup/restore rehearsal and future schema upgrades are separate
+  work. This migration establishes version 1, not a complete migration framework.
+- The PostgreSQL CI workflow starts a disposable PostgreSQL 16 service and
+  runs backend contract tests, including concurrent writes and rollback.
+  Local tests skip PostgreSQL unless ROUTEPILOT_TEST_POSTGRES_URL is supplied.
+  Test schemas are unique and removed after each test.
+- Still single-installation, no authentication or tenant scoping, no durable
+  job queue, no public deployment. Tenant-aware schema and authorization
+  are Sprint 11D work.
