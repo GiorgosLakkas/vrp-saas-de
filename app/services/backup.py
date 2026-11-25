@@ -58,9 +58,21 @@ def copy_sqlite(source,destination):
 
 
 def _native(program,args,url):
-    env = os.environ.copy()
-    # Do not place credentials in process arguments or emit native stderr.
-    env["PGDATABASE"] = url
+    from psycopg.conninfo import conninfo_to_dict
+    settings = conninfo_to_dict(url)
+    names = {"dbname":"PGDATABASE","user":"PGUSER","password":"PGPASSWORD",
+             "host":"PGHOST","hostaddr":"PGHOSTADDR","port":"PGPORT",
+             "sslmode":"PGSSLMODE","sslrootcert":"PGSSLROOTCERT","sslcert":"PGSSLCERT",
+             "sslkey":"PGSSLKEY","sslpassword":"PGSSLPASSWORD","channel_binding":"PGCHANNELBINDING",
+             "options":"PGOPTIONS","connect_timeout":"PGCONNECT_TIMEOUT",
+             "application_name":"PGAPPNAME","passfile":"PGPASSFILE",
+             "target_session_attrs":"PGTARGETSESSIONATTRS"}
+    if set(settings) - set(names):
+        raise RuntimeError("Unsupported native client connection option")
+    # Keep URL credentials out of argv, and prevent inherited libpq settings
+    # from unexpectedly selecting another server. Explicit passfile supported.
+    env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
+    env.update({names[k]:v for k,v in settings.items()})
     env["PGCONNECT_TIMEOUT"] = "5"
     try:
         subprocess.run([program,*args],env=env,stdin=subprocess.DEVNULL,
@@ -75,6 +87,10 @@ def backup(destination):
     if not url:
         copy_sqlite(storage.database_path(),destination)
         return
+    from psycopg.conninfo import conninfo_to_dict
+    settings = conninfo_to_dict(url)
+    if not all(settings.get(k) for k in ("dbname","host","user")):
+        raise ValueError("Backup requires explicit database, host and user")
     with _private_output(destination) as temp:
         _native("pg_dump",["--format=custom","--no-owner","--no-acl","--no-password","--file",str(temp)],url)
         _native("pg_restore",["--list",str(temp)],url)
@@ -86,6 +102,11 @@ def restore_postgres(source,target_url):
     from urllib.parse import urlsplit
     if urlsplit(target_url).scheme not in ("postgres","postgresql"):
         raise ValueError("Target must be a PostgreSQL URL")
+    # Explicit database/host/user prevents ambiguous libpq defaults.
+    from psycopg.conninfo import conninfo_to_dict
+    settings = conninfo_to_dict(target_url)
+    if not all(settings.get(k) for k in ("dbname","host","user")):
+        raise ValueError("Restore requires explicit database, host and user")
     with psycopg.connect(target_url,connect_timeout=5) as conn:
         target_name = conn.execute("SELECT current_database()").fetchone()[0]
         if target_name in ("postgres","template0","template1"):
