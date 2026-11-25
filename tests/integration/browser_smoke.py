@@ -23,7 +23,7 @@ def main():
         page.locator("#submit").click()
         expect(page).to_have_url("http://localhost:8000/")
         expect(page.locator("#signOut")).to_be_visible(timeout=30000)
-        expect(page.locator("#workspaceRole")).to_have_text("Dispatcher")
+        expect(page.locator("#workspaceRole")).to_have_text("Browser smoke company · Dispatcher")
         assert page.evaluate("typeof window.maplibregl") == "object"
         cookie = next(c for c in context.cookies() if c["name"] == "routepilot_session")
         assert cookie["httpOnly"] and cookie["sameSite"] == "Strict"
