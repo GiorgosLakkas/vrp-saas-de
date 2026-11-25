@@ -640,3 +640,20 @@ accounts are migrated to active status; back up the database before schema v4.
 CI must pass before merge. Password login, email delivery, self-service
 administrator recovery, tamper-proof audit storage and durable job state
 remain outside this milestone.
+
+
+## Sprint 12C — persistent operational planning (pending CI)
+
+Open the dashboard in local or authenticated mode. Saved plans / Planungen
+lets dispatchers save the current depot, fleet, orders and solver settings
+as a named plan, reopen it later and explicitly save revisions. Use Save as
+new plan to duplicate work; stale revision edits/deletes return 409 instead
+of overwriting newer versions. Back up existing databases before schema v5.
+Edit orders / Aufträge bearbeiten allows adding, editing or removing individual
+orders with coordinates, demand, service duration, windows and priority.
+Save the plan again to persist those edits. Saved plans are inputs only;
+optimize again after changes. Viewers may open plans but cannot mutate them.
+Search filters the saved plans and the existing recent optimization history.
+The per-company draft cap is 100. This milestone does not implement an
+independent order book, delivery tracking, draft revision history, autosave
+or longer history retention. CI must pass before merge.
