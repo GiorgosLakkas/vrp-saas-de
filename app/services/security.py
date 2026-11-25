@@ -132,7 +132,7 @@ class ProductionGuard:
                 return
         if scope["method"] in ("POST", "PUT", "PATCH", "DELETE"):
             lengths = [value for key, value in headers if key == b"content-length"]
-            if len(lengths) > 1 or (lengths and not lengths[0].isdigit()):
+            if len(lengths) > 1 or (lengths and (not lengths[0].isdigit() or len(lengths[0]) > 20)):
                 await reject("Invalid content length", 400)(scope, receive, send)
                 return
             if lengths and int(lengths[0]) > MAX_BODY_BYTES:
