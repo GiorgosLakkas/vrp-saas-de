@@ -9,14 +9,19 @@ Configuration: OSRM_BASE_URL (e.g. http://osrm:5000). Unset/empty = offline
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import logging
 import os
+import re
 
 import httpx
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -28,6 +33,7 @@ from app.api.planning import router as planning_router
 from app.services.jobs import JobManager
 from app.services import auth, storage
 from app.services.solver_worker import isolated_enabled
+from app.services import security
 from app.solver.engine import warmup_solver
 
 logger = logging.getLogger(__name__)
@@ -40,6 +46,16 @@ async def lifespan(app: FastAPI):
     """Pay numba cache loading / HiGHS initialisation at boot, not inside the
     first customer request. (On a cold numba cache this also compiles the
     kernels once; they are cached on disk afterwards.)"""
+    security.validate_config()
+    if security.production():
+        try:
+            with storage.connect():
+                pass
+        except Exception:
+            raise RuntimeError('Production database initialization failed') from None
+        if not all((STATIC / 'vendor' / name).is_file() for name in ('maplibre-gl.js', 'maplibre-gl.css', 'tailwind.css')):
+            raise RuntimeError('Production frontend assets missing')
+    app.state.tenant_limiter = security.WindowLimiter()
     app.state.solver_ready = False
     try:
         await asyncio.to_thread(warmup_solver)
@@ -69,6 +85,27 @@ if allowed_origins:
     )
 
 
+app.add_middleware(security.ProductionGuard)
+
+
+@app.exception_handler(RequestValidationError)
+async def sanitized_validation(request: Request, exc: RequestValidationError):
+    # Pydantic's default response may echo the input credential or customer data.
+    if security.production() or request.url.path == "/session/login":
+        return JSONResponse({"detail": "Invalid request"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
+
+
+def production_script_policy():
+    hashes = []
+    for name in ("index.html", "login.html"):
+        source = (STATIC / name).read_text(encoding="utf-8")
+        for script in re.findall(r"<script>(.*?)</script>", source, flags=re.S):
+            digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+            hashes.append("'sha256-" + digest + "'")
+    return "script-src 'self' " + " ".join(hashes)
+
+
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -95,6 +132,14 @@ async def add_security_headers(request: Request, call_next):
             "worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
+    if security.production():
+        response.headers["Content-Security-Policy"] = response.headers["Content-Security-Policy"].replace(
+            "script-src 'self' 'unsafe-inline'", production_script_policy())
+        if request.url.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path == "/health":
+            response.headers["Cache-Control"] = "no-store"
     return response
 
 app.include_router(router)
@@ -180,7 +225,7 @@ async def health() -> dict:
         "version": APP_VERSION,
         "solver_ready": bool(getattr(app.state, "solver_ready", False)),
         "osrm_connected": await probe_osrm(osrm_url),
-        "osrm_url": osrm_url,
+        "osrm_url": "" if security.production() else osrm_url,
     }
 
 
