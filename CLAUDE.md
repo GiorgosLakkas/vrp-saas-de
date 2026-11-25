@@ -646,3 +646,39 @@ Keep this separation strict:
 - API and cross-database tests cover exclusions, weighted comparisons,
   isolation and retention; Chromium tests cover the dialog and cost inputs.
   No new schema, solver dependency or paid infrastructure.
+
+
+### Sprint 13B — durable optimization jobs
+
+- Schema v6 stores queued payloads, job status and terminal results. Durable
+  mode is mandatory in production and optional locally via
+  ROUTEPILOT_JOB_STORE=durable (requires isolated workers). Legacy memory
+  mode remains the development default. Use one API supervisor per database.
+- PostgreSQL holds a dedicated session advisory lock; local SQLite uses a
+  POSIX file lock next to the DB (local Mac/Linux filesystem only). A database
+  fencing epoch protects state mutations from stale supervisors. No horizontal
+  replica scheduling, PgBouncer transaction pooling for the lease, or automatic
+  failover; do not run a memory-mode API beside the durable supervisor.
+- Queued jobs survive restart and resume FIFO with the current routing
+  configuration. Interrupted running jobs are marked failed, cancelling jobs
+  become cancelled. No automatic retry of interrupted work. Graceful shutdown
+  drains an active calculation and preserves queued jobs. Already-admitted
+  work remains admitted after credentials change.
+- Result and history insert/prune commit atomically; repeated completion
+  does not create duplicate history. Cancellation before commit wins;
+  cancellation after commit returns succeeded. Completed payloads are
+  cleared; results remain in job records (32 terminal jobs per scope).
+  Global queue holds up to 8 waiting jobs and one active asynchronous job;
+  production retains 3 outstanding jobs per company. No idempotency key
+  for repeated submissions. Sync optimization still uses its own path.
+- GET /api/v1/optimization-jobs lists tenant-owned statuses without result
+  bodies; GET by ID returns the result. Dashboard Jobs/Berechnungen shows
+  status and allows refresh/cancel after reload. History remains the route
+  restoration workflow (25 runs), not a durable dispatch ledger.
+- DB operations off event loop. Storage failures stop admission/dispatch
+  until restart; health exposes job_supervisor_ready. No guaranteed
+  child cleanup after SIGKILL or partition; old worker results are fenced
+  once a new supervisor takes ownership. No distributed scheduling/HA claim.
+- Tests cover both databases, fencing, transaction rollback, cancellation,
+  resume of queued jobs, actual solver and container restart. CI remains
+  the merge gate.

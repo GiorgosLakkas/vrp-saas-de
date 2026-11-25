@@ -28,10 +28,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
 
-from app.api.routes import router
+from app.api.routes import router, OptimizationRequest, _optimize, get_osrm_base_url, get_matrix_provider
 from app.api.company import router as company_router
 from app.api.planning import router as planning_router
 from app.services.jobs import JobManager
+from app.services.durable_jobs import DurableJobManager
+from app.services import job_journal
 from app.services import auth, storage, insights
 from app.services.solver_worker import isolated_enabled
 from app.services import security
@@ -63,7 +65,20 @@ async def lifespan(app: FastAPI):
         app.state.solver_ready = True
     except Exception:  # pragma: no cover - startup must not be fatal
         logger.exception("solver warm-up failed; first request will pay JIT cost")
-    manager = JobManager(max_per_organization=3 if security.production() else None)
+    if job_journal.enabled():
+        if not isolated_enabled():
+            raise RuntimeError("Durable jobs require isolated worker mode")
+
+        async def execute_job(payload, organization_id):
+            result = await _optimize(OptimizationRequest.model_validate(payload),
+                                     get_osrm_base_url(), get_matrix_provider(),
+                                     force_isolated=True, persist=False, organization_id=organization_id)
+            return result.model_dump(mode="json")
+
+        manager = DurableJobManager(execute_job, max_per_organization=3 if security.production() else None)
+        await manager.start()
+    else:
+        manager = JobManager(max_per_organization=3 if security.production() else None)
     app.state.optimization_jobs = manager
     try:
         yield
@@ -232,6 +247,7 @@ async def health() -> dict:
         "status": "ok",
         "version": APP_VERSION,
         "solver_ready": bool(getattr(app.state, "solver_ready", False)),
+        "job_supervisor_ready": bool(getattr(getattr(app.state, "optimization_jobs", None), "healthy", True)),
         "osrm_connected": await probe_osrm(osrm_url),
         "osrm_url": "" if security.production() else osrm_url,
     }

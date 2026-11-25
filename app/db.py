@@ -75,25 +75,30 @@ def _run_summary(row) -> dict[str, Any]:
 def add_run(scenario_name: str, request: dict, response: dict, *, organization_id=None) -> int:
     """Atomically write and prune, newest 25 only, across process restarts."""
     with _connect() as db:
-        db.serialize_run_history()
-        run_id = db.insert_id(
-            """INSERT INTO optimization_runs (
-                created_at, scenario_name, order_count, initial_distance_km,
-                optimized_distance_km, savings_percent, feasible,
-                request_json, response_json, organization_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (_timestamp(), scenario_name, len(request["orders"]),
-             response["initial_distance_km"], response["optimized_distance_km"],
-             response["savings_percent"], int(response["feasible"]),
-             _json(request), _json(response), organization_id),
-        )
-        where, params = _scope(organization_id)
-        db.execute(
-            f"""DELETE FROM optimization_runs WHERE {where} AND id NOT IN
-               (SELECT id FROM optimization_runs WHERE {where} ORDER BY id DESC LIMIT ?)""",
-            (*params, *params, MAX_RUN_HISTORY),
-        )
-        return run_id
+        return insert_run(db, scenario_name, request, response, organization_id=organization_id)
+
+
+def insert_run(db, scenario_name, request, response, *, organization_id=None):
+    """Insert and prune within the caller's transaction."""
+    db.serialize_run_history()
+    run_id = db.insert_id(
+        """INSERT INTO optimization_runs (
+            created_at, scenario_name, order_count, initial_distance_km,
+            optimized_distance_km, savings_percent, feasible,
+            request_json, response_json, organization_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (_timestamp(), scenario_name, len(request["orders"]),
+         response["initial_distance_km"], response["optimized_distance_km"],
+         response["savings_percent"], int(response["feasible"]),
+         _json(request), _json(response), organization_id),
+    )
+    where, params = _scope(organization_id)
+    db.execute(
+        f"""DELETE FROM optimization_runs WHERE {where} AND id NOT IN
+           (SELECT id FROM optimization_runs WHERE {where} ORDER BY id DESC LIMIT ?)""",
+        (*params, *params, MAX_RUN_HISTORY),
+    )
+    return run_id
 
 
 def list_runs(organization_id=None) -> list[dict[str, Any]]:
