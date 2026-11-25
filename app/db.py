@@ -10,6 +10,10 @@ from app.services.storage import DEFAULT_DATABASE_PATH, database_path, connect a
 MAX_RUN_HISTORY = 25
 
 
+def _scope(organization_id):
+    return ('organization_id IS NULL', ()) if organization_id is None else ('organization_id = ?', (organization_id,))
+
+
 def initialize_database() -> None:
     with _connect():
         pass
@@ -32,27 +36,29 @@ def _profile(row) -> dict[str, Any]:
     }
 
 
-def list_profiles() -> list[dict[str, Any]]:
+def list_profiles(organization_id=None) -> list[dict[str, Any]]:
     with _connect() as db:
-        rows = db.execute("SELECT * FROM fleet_profiles ORDER BY id DESC").fetchall()
+        where, params = _scope(organization_id)
+        rows = db.execute(f"SELECT * FROM fleet_profiles WHERE {where} ORDER BY id DESC", params).fetchall()
         return [_profile(row) for row in rows]
 
 
-def add_profile(name: str, depot: dict, vehicles: list[dict], solver_config: dict) -> dict:
+def add_profile(name: str, depot: dict, vehicles: list[dict], solver_config: dict, *, organization_id=None) -> dict:
     with _connect() as db:
         profile_id = db.insert_id(
             """INSERT INTO fleet_profiles
-            (name, depot_json, vehicles_json, solver_config_json, created_at)
-            VALUES (?, ?, ?, ?, ?)""",
-            (name, _json(depot), _json(vehicles), _json(solver_config), _timestamp()),
+            (name, depot_json, vehicles_json, solver_config_json, created_at, organization_id)
+            VALUES (?, ?, ?, ?, ?, ?)""",
+            (name, _json(depot), _json(vehicles), _json(solver_config), _timestamp(), organization_id),
         )
         row = db.execute("SELECT * FROM fleet_profiles WHERE id=?", (profile_id,)).fetchone()
         return _profile(row)
 
 
-def remove_profile(profile_id: int) -> bool:
+def remove_profile(profile_id: int, organization_id=None) -> bool:
     with _connect() as db:
-        cursor = db.execute("DELETE FROM fleet_profiles WHERE id=?", (profile_id,))
+        where, params = _scope(organization_id)
+        cursor = db.execute(f"DELETE FROM fleet_profiles WHERE id=? AND {where}", (profile_id, *params))
         return cursor.rowcount != 0
 
 
@@ -66,7 +72,7 @@ def _run_summary(row) -> dict[str, Any]:
     }
 
 
-def add_run(scenario_name: str, request: dict, response: dict) -> int:
+def add_run(scenario_name: str, request: dict, response: dict, *, organization_id=None) -> int:
     """Atomically write and prune, newest 25 only, across process restarts."""
     with _connect() as db:
         db.serialize_run_history()
@@ -74,35 +80,38 @@ def add_run(scenario_name: str, request: dict, response: dict) -> int:
             """INSERT INTO optimization_runs (
                 created_at, scenario_name, order_count, initial_distance_km,
                 optimized_distance_km, savings_percent, feasible,
-                request_json, response_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                request_json, response_json, organization_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (_timestamp(), scenario_name, len(request["orders"]),
              response["initial_distance_km"], response["optimized_distance_km"],
              response["savings_percent"], int(response["feasible"]),
-             _json(request), _json(response)),
+             _json(request), _json(response), organization_id),
         )
+        where, params = _scope(organization_id)
         db.execute(
-            """DELETE FROM optimization_runs WHERE id NOT IN
-               (SELECT id FROM optimization_runs ORDER BY id DESC LIMIT ?)""",
-            (MAX_RUN_HISTORY,),
+            f"""DELETE FROM optimization_runs WHERE {where} AND id NOT IN
+               (SELECT id FROM optimization_runs WHERE {where} ORDER BY id DESC LIMIT ?)""",
+            (*params, *params, MAX_RUN_HISTORY),
         )
         return run_id
 
 
-def list_runs() -> list[dict[str, Any]]:
+def list_runs(organization_id=None) -> list[dict[str, Any]]:
     with _connect() as db:
+        where, params = _scope(organization_id)
         rows = db.execute(
-            """SELECT id, created_at, scenario_name, order_count,
+            f"""SELECT id, created_at, scenario_name, order_count,
                       initial_distance_km, optimized_distance_km, savings_percent,
-                      feasible FROM optimization_runs ORDER BY id DESC LIMIT ?""",
-            (MAX_RUN_HISTORY,),
+                      feasible FROM optimization_runs WHERE {where} ORDER BY id DESC LIMIT ?""",
+            (*params, MAX_RUN_HISTORY),
         ).fetchall()
         return [_run_summary(row) for row in rows]
 
 
-def get_run(run_id: int) -> dict[str, Any] | None:
+def get_run(run_id: int, organization_id=None) -> dict[str, Any] | None:
     with _connect() as db:
-        row = db.execute("SELECT * FROM optimization_runs WHERE id=?", (run_id,)).fetchone()
+        where, params = _scope(organization_id)
+        row = db.execute(f"SELECT * FROM optimization_runs WHERE id=? AND {where}", (run_id, *params)).fetchone()
         if row is None:
             return None
         return {
