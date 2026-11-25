@@ -601,3 +601,23 @@ Sprint 11 is implementation-complete only after the pull request passes all
 CI checks and merges. Public beta still needs browser login/session handling,
 customer workflows, durable jobs, deployment security, real map validation,
 backup/restore and sustained load testing.
+
+
+## Sprint 12A — customer browser workspace (pending CI)
+
+Trusted local mode still works as before. To see async job controls locally,
+run ROUTEPILOT_WORKER_MODE=isolated uvicorn app.main:app --reload and optimize
+a scenario. For a private beta browser sign-in, provision an organization,
+account and access key using the Sprint 11D CLI. Then:
+```bash
+bash scripts/build_frontend.sh
+ROUTEPILOT_AUTH_MODE=required ROUTEPILOT_WORKER_MODE=isolated ROUTEPILOT_PUBLIC_ORIGIN=http://localhost:8000 uvicorn app.main:app
+```
+Open http://localhost:8000 (not 127.0.0.1 unless configured accordingly).
+Use the issued access key in the bilingual sign-in form. Docker builds
+browser assets automatically. Use HTTPS and exact public origin outside
+loopback. Logout removes the server-side session; revoking the key also
+invalidates linked sessions. Existing local data is not assigned to tenants.
+No password signup/reset, admin self-service, durable job state or deployment
+TLS is implemented. The Chromium integration workflow exercises the browser
+workspace; its results must be reviewed before merge.
