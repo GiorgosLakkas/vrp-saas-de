@@ -68,7 +68,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
       <div class="brand-mark" aria-hidden="true">RP</div>
       <div><div class="brand-name">RoutePilot <small>/ DE</small></div><div class="brand-sub" data-i18n="tagline">Intelligente Tourenplanung für kleine Flotten</div></div>
     </div>
-    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
+    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
       <div class="lang-switch" role="group" data-i18n-aria="language" aria-label="Sprache">
         <button id="langDe" type="button" class="lang-option" data-lang="de" aria-pressed="true" aria-label="Deutsch">DE</button>
         <button id="langEn" type="button" class="lang-option" data-lang="en" aria-pressed="false" aria-label="English">EN</button>
@@ -183,6 +183,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="section-divider"></div><h3 id="memberListHeading">Mitglieder</h3><div id="memberList" class="history-list"></div>
 <div class="section-divider"></div><h3 id="auditHeading">Aktivitätsprotokoll</h3><div id="auditList" class="history-list"></div>
 </dialog>
+<dialog id="jobsDialog" class="rp-dialog" aria-labelledby="jobsHeading"><div class="dialog-head"><h2 id="jobsHeading">Berechnungen</h2><button id="closeJobs" type="button" class="dialog-close" aria-label="Close">×</button></div><p id="jobsNote" class="section-note"></p><button id="refreshJobs" class="btn btn-secondary" type="button">Aktualisieren</button><p id="jobsStatus" role="status" class="run-status"></p><div id="recentJobs" class="history-list"></div></dialog>
 <dialog id="historyDialog" class="rp-dialog" aria-labelledby="historyHeading"><div class="dialog-head"><h2 id="historyHeading" data-i18n="recentPlans">Verlauf / Letzte Pläne</h2><button id="closeHistory" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><label id="historySearchLabel" class="form-label" for="historySearch">Suchen</label><input id="historySearch" class="field"><div id="recentRunsList" class="history-list"></div></dialog>
 <dialog id="infoDialog" class="rp-dialog" aria-labelledby="infoHeading"><div class="dialog-head"><h2 id="infoHeading"></h2><button id="closeInfo" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><div id="infoBody" class="legal-body"></div><div id="planTierCards" class="plan-tier-cards" hidden><article><strong>Starter · €79 / <span data-i18n="month">Monat</span></strong><p data-i18n="planStarter">Bis zu 5 Fahrzeuge</p></article><article><strong>Pro · €179 / <span data-i18n="month">Monat</span></strong><p data-i18n="planPro">Bis zu 15 Fahrzeuge</p></article><button type="button" id="betaRequest" class="btn btn-primary" data-i18n="betaAction">Beta-Zugang anfragen</button></div></dialog>
 <script>
@@ -191,7 +192,7 @@ function storedLanguage(){try{return localStorage.getItem('routepilot_language')
 let lang=storedLanguage(),scenario=null,result=null,map=null,markers=[],visible=new Set(),renderSeq=0,statusKey='',statusSuffix='',selectedRoute=null,orderQuery='',statusArgs=[];let profilesCache=[],historyCache=[],activeInfo=null,healthState=null;const colors=['#4f46e5','#f97316','#059669','#dc2626','#0891b2','#a855f7','#ca8a04','#e11d48'];const $=id=>document.getElementById(id);const tr=k=>dict[lang][k]||k;const num=x=>Number(x||0);const fmt=x=>num(x).toLocaleString(lang==='de'?'de-DE':'en-US',{maximumFractionDigits:1});const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function updateStatus(key,suffix='',args=[]){statusKey=key;statusSuffix=suffix;statusArgs=args;$('status').textContent=key?tr(key)+(args.length?' '+args.join(' '):suffix):''}
 function translate(){
- renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();
+ renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();
  document.documentElement.lang=lang;document.title=lang==='de'?'RoutePilot · Tourenplanung':'RoutePilot · Route Planning';
  document.querySelectorAll('[data-i18n]').forEach(el=>{if(el.id==='manifests'&&result)return;el.textContent=tr(el.dataset.i18n)});
  document.querySelectorAll('[data-i18n-title]').forEach(el=>el.title=tr(el.dataset.i18nTitle));
@@ -436,6 +437,7 @@ const browserWords={
 };
 function browserWord(key){return browserWords[lang][key]||key}
 function renderWorkspace(){
+ $('openJobs').hidden=!workspace.async_jobs;
  $('openOrders').disabled=workspace.role==='viewer';
  $('openCompany').hidden=!(workspace.authenticated&&workspace.role==='admin');
  $('signOut').hidden=!workspace.authenticated;$('signOut').textContent=browserWord('signOut');
@@ -675,6 +677,35 @@ $('openInsights').onclick=showInsights;$('configureCosts').onclick=showInsights;
 $('refreshInsights').onclick=refreshInsights;$('costRate').oninput=renderCost;$('costRepeat').oninput=renderCost;
 for(const id of ['depotLat','depotLon','depotAddress','budget','arbzg','earliestDeparture','latestDeparture','vehicleList'])$(id).addEventListener('change',renderCost);
 $('budget').addEventListener('input',renderCost);$('vehicleList').addEventListener('click',()=>queueMicrotask(renderCost));$('addVehicle').addEventListener('click',()=>queueMicrotask(renderCost));
+const recentJobWords={de:{title:'Berechnungen',note:'Status der letzten Berechnungen Ihres Unternehmens. Gespeicherte Touren finden Sie im Verlauf.',refresh:'Aktualisieren',empty:'Keine Berechnungen',close:'Schließen',error:'Statusabfrage fehlgeschlagen',cancel:'Berechnung abbrechen?'},en:{title:'Jobs',note:'Recent calculations for your company. Open saved routes in optimization history.',refresh:'Refresh',empty:'No jobs',close:'Close',error:'Could not load jobs',cancel:'Cancel this calculation?'}};
+let recentJobs=[],recentJobsBusy=false;
+function jw(key){return recentJobWords[lang][key]||key}
+function renderRecentJobs(){
+ for(const id of ['openJobs','jobsHeading'])$(id).textContent=jw('title');
+ $('jobsNote').textContent=jw('note');$('refreshJobs').textContent=jw('refresh');$('refreshJobs').disabled=recentJobsBusy;$('closeJobs').setAttribute('aria-label',jw('close'));
+ const list=$('recentJobs');list.replaceChildren();
+ for(const job of recentJobs){
+  const row=document.createElement('div');row.className='history-card';const info=document.createElement('div');
+  info.append(companyText('strong',browserWord(job.status)),companyText('small',new Date(job.created_at).toLocaleString(lang==='de'?'de-DE':'en-GB')+' · '+job.id.slice(0,8)));
+  row.append(info);
+  if(workspace.role!=='viewer'&&['queued','running'].includes(job.status)){
+   const button=document.createElement('button');button.type='button';button.className='btn btn-secondary';button.textContent=browserWord('cancel');button.disabled=recentJobsBusy;button.onclick=()=>{if(confirm(jw('cancel')))refreshRecentJobs(job.id)};row.append(button);
+  }
+  list.append(row);
+ }
+ if(!list.children.length)list.append(companyText('p',jw('empty')));
+}
+async function refreshRecentJobs(cancelId=null){
+ if(recentJobsBusy)return;recentJobsBusy=true;renderRecentJobs();$('jobsStatus').textContent='';
+ try{
+  if(cancelId){const res=await fetch('/api/v1/optimization-jobs/'+encodeURIComponent(cancelId),{method:'DELETE'});if(!res.ok)throw Error(res.status)}
+  const res=await fetch('/api/v1/optimization-jobs',{cache:'no-store'});if(!res.ok)throw Error(res.status);
+  recentJobs=await res.json();
+ }catch(e){$('jobsStatus').textContent=jw('error')+' ('+e.message+')'}
+ finally{recentJobsBusy=false;renderRecentJobs()}
+}
+$('openJobs').onclick=()=>{recentJobs=[];$('jobsDialog').showModal();refreshRecentJobs()};
+$('closeJobs').onclick=()=>$('jobsDialog').close();$('refreshJobs').onclick=()=>refreshRecentJobs();
 translate();bootWorkspace();
 </script>
 </body>
