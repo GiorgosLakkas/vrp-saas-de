@@ -262,7 +262,7 @@ Keep this separation strict:
   - In fixed fleets and partial-service overflow, each slot has its own
     `max_shift_seconds` (unset means no limit). `enforce_arbzg_breaks`
     remains a solver-wide `solver_config` flag.
-  - `time_limit_seconds` bounds the whole request.
+  - `time_limit_seconds` is a soft matrix/solve target by default, not an end-to-end hard timeout. See Sprint 11A for isolated execution.
   - Sprint 9C: shared planning-day `earliest_departure_seconds` and
     `latest_departure_seconds` (both default 0, bounds 0..86400). Each route
     independently searches that interval with the shared Numba scheduler.
@@ -374,3 +374,33 @@ Keep this separation strict:
 - The MIP stage instrumentation is observational: it does not fix the
   phase-2 deadline overrun in issue #12; do not advertise full deadline
   enforcement or production-load readiness.
+
+
+### Sprint 11A — opt-in isolated optimization workers
+
+- Set ROUTEPILOT_WORKER_MODE=isolated to run both fixed-fleet and overflow
+  optimization in a fresh local Python subprocess. Default remains thread
+  mode for compatibility. No new packages or cloud services are required.
+- The parent fetches matrices, handles HTTP and persists successful responses.
+  The child receives only solver inputs and returns the existing result.
+  No changes to solver objectives, route constraints or distance calculations.
+- Each worker has a separate 30-second readiness/warm-up cap, then a hard
+  active-execution cap equal to the request's remaining time budget (after
+  matrix fetching and a 50 ms reserve). Its internal soft search target is
+  80% of this remaining budget. A timeout kills and reaps the child and
+  returns HTTP 504; worker failure or occupied slots returns HTTP 503.
+- There are at most two isolated workers per API process; no distributed
+  queue, tenant quotas, job progress or cancellation endpoint yet. Awaiting
+  task cancellation cleans up the child; HTTP disconnect alone is not
+  guaranteed to cancel the task.
+- Startup, parent-side geometry/serialization and database I/O remain outside
+  the active worker cap. solve_time_ms includes worker startup; no hard
+  end-to-end HTTP SLA is implied. Issue #12's internal solver overrun remains
+  observable; isolation bounds its impact, not the internal algorithm.
+- Private temporary files carry server-generated pickle objects only; never
+  accept a user-supplied pickle or expose the files. This is process isolation,
+  not a security sandbox; abrupt parent death and OS/container resource
+  limits still need operational validation.
+- Run tests/test_solver_worker.py plus the entire existing regression suite
+  before merging. Keep the default thread mode until isolated-mode warm/cold
+  and concurrent performance are measured on target infrastructure.

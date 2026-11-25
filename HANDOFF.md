@@ -495,3 +495,28 @@ Feature branch: `feature/sprint9-advanced-optimization`.
   overrun tracked in issue #12 is still open. More controlled tests, strong
   latency enforcement and real German pilot data are needed before declaring
   Sprint 10 performance engineering complete or production SLAs met.
+
+
+## Sprint 11A — isolated solver execution (pending CI validation)
+
+Local opt-in:
+```bash
+ROUTEPILOT_WORKER_MODE=isolated uvicorn app.main:app
+python -m pytest tests/test_solver_worker.py -q
+python -m pytest tests/ -q
+```
+
+Both optimize branches use the existing highspy/numba solver or overflow
+planner in a fresh subprocess. Startup has a separate 30 s timeout;
+active execution has a hard process deadline based on the remaining request
+budget, with a 20% soft-search reserve. Timeout returns 504, crash or local
+saturation returns 503. Failed calculations are not saved in run history.
+Two worker slots per API process are allowed, with no waiting queue.
+Unset ROUTEPILOT_WORKER_MODE to retain the original thread mode.
+
+No new dependencies or paid services. Cold startup and parent-side matrix,
+geometry and persistence latency are not covered by the active worker cap.
+The internal algorithm still uses soft budgets; issue #12 should remain open
+until isolated behavior and internal overruns are independently validated.
+Do not equate this with an end-to-end SLA, OS resource sandbox, or full
+production readiness. Sprint 11B still needs job lifecycle and queueing.
