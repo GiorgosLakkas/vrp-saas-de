@@ -40,6 +40,8 @@ jobs:
           docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing exec -T api python -c "import urllib.request,json; root='http://localhost:8000'; assert json.load(urllib.request.urlopen(root+'/ready',timeout=8))['status']=='ready'; assert json.load(urllib.request.urlopen(root+'/ops/metrics',timeout=8))['http']"
       - name: Verify authenticated workspace in Chromium
         run: python tests/integration/browser_smoke.py
+      - name: Bounded concurrent HTTP load on fictional road graph
+        run: python tests/integration/sustained_load.py --graph fictional --orders 12 --concurrency 1 2 --requests 4 --strict --output reports/sprint13d/fictional-load.json
       - name: Verify real worker lifecycle and cancellation inside container
         run: |
           docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing cp tests/test_solver_worker.py api:/tmp/test_solver_worker.py
@@ -49,7 +51,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: container-http-smoke
-          path: reports/sprint11e/http-smoke.json
+          path: |
+            reports/sprint11e/http-smoke.json
+            reports/sprint13d/fictional-load.json
           if-no-files-found: ignore
       - name: Container diagnostics on failure
         if: failure()
