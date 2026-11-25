@@ -1,0 +1,43 @@
+name: RoutePilot real Bavaria validation
+on:
+  workflow_dispatch:
+jobs:
+  real-road:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COMPOSE_PROJECT_NAME: routepilot-load-bavaria
+      OSRM_IMAGE: ghcr.io/project-osrm/osrm-backend:latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install test client dependencies
+        run: pip install 'httpx>=0.27,<1' 'numpy>=1.26'
+      - name: Provision real Upper Bavaria graph
+        run: |
+          bash scripts/setup_osrm.sh oberbayern
+          mkdir -p reports/sprint13d
+          docker image inspect "$OSRM_IMAGE" --format '{{json .RepoDigests}}' > reports/sprint13d/osrm-image.json
+          docker version > reports/sprint13d/docker-version.txt
+          lscpu > reports/sprint13d/cpu.txt
+          free -m > reports/sprint13d/memory.txt
+      - name: Start disposable integration stack
+        run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing up -d --build --wait --wait-timeout 240
+      - name: Verify actual German road matrices
+        run: python -m benchmarks.real_road --confirm-disposable-local-osrm --pbf osrm-data/routepilot.osm.pbf --output reports/sprint13d/bavaria-matrices.json
+      - name: Measure asynchronous jobs at increasing sizes and concurrency
+        run: python tests/integration/sustained_load.py --graph bavaria --orders 25 100 250 --concurrency 1 2 4 --requests 8 --budget 30 --output reports/sprint13d/bavaria-jobs.json
+      - name: Measure synchronous overload and recovery
+        run: python tests/integration/sustained_load.py --graph bavaria --mode sync --orders 25 --concurrency 1 2 4 --requests 8 --budget 15 --output reports/sprint13d/bavaria-sync.json
+      - name: Publish synthetic measurement artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bavaria-validation
+          path: reports/sprint13d/
+          if-no-files-found: warn
+      - name: Clean disposable stack
+        if: always()
+        run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing down -v --remove-orphans
