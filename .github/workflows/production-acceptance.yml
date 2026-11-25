@@ -33,7 +33,7 @@ jobs:
           docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-customize /data/routepilot.osrm
       - name: Start production-mode disposable stack
         run: |
-          docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing config --quiet
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing config --format json | python -c 'import sys,json; sys.path.insert(0,"tests/integration"); from production_network import verify_config; verify_config(json.load(sys.stdin))'
           docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing up -d --build --wait --wait-timeout 240
       - name: Production TLS, browser and security acceptance
         run: python tests/integration/production_acceptance.py
