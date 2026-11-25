@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -64,7 +64,7 @@ def _migrate(db):
     versions = [row["version"] for row in db.execute(
         "SELECT version FROM routepilot_schema_migrations ORDER BY version"
     ).fetchall()]
-    if versions not in ([], list(range(1, SCHEMA_VERSION + 1))):
+    if len(versions) > SCHEMA_VERSION or versions != list(range(1, len(versions) + 1)):
         raise RuntimeError("Unsupported RoutePilot database schema version")
     if not versions:
         # Existing pre-versioned SQLite files already contain these tables.
@@ -99,6 +99,32 @@ def _migrate(db):
         db.execute("SELECT id,name,depot_json,vehicles_json,solver_config_json,created_at FROM fleet_profiles WHERE 1=0")
         db.execute("SELECT id,created_at,scenario_name,order_count,initial_distance_km,optimized_distance_km,savings_percent,feasible,request_json,response_json FROM optimization_runs WHERE 1=0")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (1,))
+    if 2 not in versions:
+        db.execute("""
+            CREATE TABLE organizations (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TABLE accounts (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('admin','dispatcher','viewer'))
+            )
+        """)
+        db.execute("""
+            CREATE TABLE access_keys (
+                id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id),
+                token_digest TEXT UNIQUE NOT NULL, expires_at BIGINT NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1))
+            )
+        """)
+        db.execute("ALTER TABLE fleet_profiles ADD COLUMN organization_id TEXT REFERENCES organizations(id)")
+        db.execute("ALTER TABLE optimization_runs ADD COLUMN organization_id TEXT REFERENCES organizations(id)")
+        db.execute("CREATE INDEX profiles_organization_idx ON fleet_profiles(organization_id,id)")
+        db.execute("CREATE INDEX runs_organization_idx ON optimization_runs(organization_id,id)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (2,))
     db.raw.commit()
 
 
@@ -118,6 +144,7 @@ def connect():
     try:
         if not url:
             db.execute("PRAGMA busy_timeout=10000")
+            db.execute("PRAGMA foreign_keys=ON")
         _migrate(db)
         yield db
         raw.commit()
