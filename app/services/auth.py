@@ -16,10 +16,13 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from app.services.storage import connect
+from app.services.security import enforce_actor, production
 
 ROLES = ("admin", "dispatcher", "viewer")
 SESSION_COOKIE = 'routepilot_session'
 SESSION_SECONDS = 8 * 3600
+MAX_SESSIONS_PER_KEY = 10
+SESSION_LOCK = 11601301
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,11 @@ def create_session(token):
         return None
     now = int(time.time())
     with connect() as db:
+        if production():
+            if db.postgres:
+                db.execute('SELECT pg_advisory_xact_lock(?)', (SESSION_LOCK,))
+            else:
+                db.execute('BEGIN IMMEDIATE')
         row = db.execute("SELECT k.id,k.expires_at FROM access_keys k JOIN accounts a ON a.id=k.account_id WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1",
                          (digest(token), now)).fetchone()
         if row is None:
@@ -117,6 +125,10 @@ def create_session(token):
         session = "rs_" + secrets.token_urlsafe(32)
         expires = min(row["expires_at"], now + SESSION_SECONDS)
         db.execute("DELETE FROM browser_sessions WHERE expires_at<=?", (now,))
+        if production():
+            count = db.execute("SELECT COUNT(*) AS n FROM browser_sessions WHERE key_id=?", (row["id"],)).fetchone()["n"]
+            if count >= MAX_SESSIONS_PER_KEY:
+                raise HTTPException(429, "Session limit reached; sign out on another device or wait for expiry", headers={"Retry-After": "60"})
         db.execute("INSERT INTO browser_sessions(token_digest,key_id,expires_at) VALUES (?,?,?)",
                    (digest(session), row["id"], expires))
     return session, expires - now
@@ -157,6 +169,7 @@ def principal(request: Request) -> Principal:
             require_origin(request)
     if actor is None:
         raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Bearer"})
+    enforce_actor(request, actor)
     if request.method not in ("GET", "HEAD", "OPTIONS") and actor.role == "viewer":
         raise HTTPException(403, "Read-only account")
     return actor
