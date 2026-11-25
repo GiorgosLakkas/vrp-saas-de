@@ -1,6 +1,7 @@
 services:
   api:
     environment:
+      ROUTEPILOT_LOAD_TEST: disposable
       ROUTEPILOT_AUTH_MODE: required
       ROUTEPILOT_WORKER_MODE: isolated
       ROUTEPILOT_JOB_STORE: durable

@@ -701,3 +701,14 @@ explicit Compose release preflight. No schema changes. Native PostgreSQL
 restore is tested against disposable databases in CI. Production alerting,
 encrypted off-site scheduled backups, recovery targets, real TLS deployment
 and operator acceptance remain outstanding. Merge only after CI passes.
+
+
+## Sprint 13D — road and load validation (pending CI)
+
+See docs/SPRINT13D.md. Mandatory CI adds a strict, bounded HTTP load smoke
+on the fictional graph. After merge, manually dispatch RoutePilot real
+Bavaria validation to collect real OSRM matrix and 25/100/250-order
+network/job load reports and Docker resource samples. No actual real-road
+capacity numbers yet. Do not derive an SLA, hardware specification or
+commercial fleet limit from the fictional smoke. Inspect actual reports
+before beta acceptance. No paid services or solver/schema changes.
