@@ -68,7 +68,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
       <div class="brand-mark" aria-hidden="true">RP</div>
       <div><div class="brand-name">RoutePilot <small>/ DE</small></div><div class="brand-sub" data-i18n="tagline">Intelligente Tourenplanung für kleine Flotten</div></div>
     </div>
-    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
+    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
       <div class="lang-switch" role="group" data-i18n-aria="language" aria-label="Sprache">
         <button id="langDe" type="button" class="lang-option" data-lang="de" aria-pressed="true" aria-label="Deutsch">DE</button>
         <button id="langEn" type="button" class="lang-option" data-lang="en" aria-pressed="false" aria-label="English">EN</button>
@@ -141,6 +141,21 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <button type="button" data-modal="imprint" data-i18n="imprint">Impressum</button>
 <button type="button" data-modal="privacy" data-i18n="privacy">Datenschutz (DSGVO)</button>
 <button type="button" data-modal="plans" data-i18n="plans">Preise</button></nav></footer>
+<dialog id="companyDialog" class="rp-dialog" aria-labelledby="companyHeading">
+<div class="dialog-head"><h2 id="companyHeading">Team verwalten</h2><button id="closeCompany" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div>
+<p id="companyNote" class="section-note"></p>
+<form id="memberForm">
+<label class="form-label" for="memberName" id="memberNameLabel">Name</label><input class="field" id="memberName" maxlength="120" required>
+<div class="input-grid"><div><label class="form-label" for="memberRole" id="memberRoleLabel">Rolle</label><select class="field" id="memberRole"><option value="dispatcher">Disposition</option><option value="viewer">Nur Lesen</option></select></div>
+<div><label class="form-label" for="memberDays" id="memberDaysLabel">Gültigkeit (Tage)</label><input class="field" id="memberDays" type="number" min="1" max="90" value="7" required></div></div>
+<button class="btn btn-primary" id="createMember" type="submit">Mitglied hinzufügen</button>
+</form>
+<div id="issuedKeyPanel" hidden style="margin:16px 0;padding:12px;border:1px solid #dbe3f0;border-radius:10px">
+<p id="issuedKeyNote" class="section-note"></p><input class="field" id="issuedKey" readonly autocomplete="off" spellcheck="false"><button type="button" class="btn btn-secondary" id="copyIssuedKey">Kopieren</button><button type="button" class="btn btn-secondary" id="clearIssuedKey">Schließen</button></div>
+<p id="companyStatus" role="status" aria-live="polite" class="run-status"></p>
+<div class="section-divider"></div><h3 id="memberListHeading">Mitglieder</h3><div id="memberList" class="history-list"></div>
+<div class="section-divider"></div><h3 id="auditHeading">Aktivitätsprotokoll</h3><div id="auditList" class="history-list"></div>
+</dialog>
 <dialog id="historyDialog" class="rp-dialog" aria-labelledby="historyHeading"><div class="dialog-head"><h2 id="historyHeading" data-i18n="recentPlans">Verlauf / Letzte Pläne</h2><button id="closeHistory" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><div id="recentRunsList" class="history-list"></div></dialog>
 <dialog id="infoDialog" class="rp-dialog" aria-labelledby="infoHeading"><div class="dialog-head"><h2 id="infoHeading"></h2><button id="closeInfo" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><div id="infoBody" class="legal-body"></div><div id="planTierCards" class="plan-tier-cards" hidden><article><strong>Starter · €79 / <span data-i18n="month">Monat</span></strong><p data-i18n="planStarter">Bis zu 5 Fahrzeuge</p></article><article><strong>Pro · €179 / <span data-i18n="month">Monat</span></strong><p data-i18n="planPro">Bis zu 15 Fahrzeuge</p></article><button type="button" id="betaRequest" class="btn btn-primary" data-i18n="betaAction">Beta-Zugang anfragen</button></div></dialog>
 <script>
@@ -149,7 +164,7 @@ function storedLanguage(){try{return localStorage.getItem('routepilot_language')
 let lang=storedLanguage(),scenario=null,result=null,map=null,markers=[],visible=new Set(),renderSeq=0,statusKey='',statusSuffix='',selectedRoute=null,orderQuery='',statusArgs=[];let profilesCache=[],historyCache=[],activeInfo=null,healthState=null;const colors=['#4f46e5','#f97316','#059669','#dc2626','#0891b2','#a855f7','#ca8a04','#e11d48'];const $=id=>document.getElementById(id);const tr=k=>dict[lang][k]||k;const num=x=>Number(x||0);const fmt=x=>num(x).toLocaleString(lang==='de'?'de-DE':'en-US',{maximumFractionDigits:1});const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function updateStatus(key,suffix='',args=[]){statusKey=key;statusSuffix=suffix;statusArgs=args;$('status').textContent=key?tr(key)+(args.length?' '+args.join(' '):suffix):''}
 function translate(){
- renderWorkspace();renderJob();
+ renderWorkspace();renderJob();renderCompany();
  document.documentElement.lang=lang;document.title=lang==='de'?'RoutePilot · Tourenplanung':'RoutePilot · Route Planning';
  document.querySelectorAll('[data-i18n]').forEach(el=>{if(el.id==='manifests'&&result)return;el.textContent=tr(el.dataset.i18n)});
  document.querySelectorAll('[data-i18n-title]').forEach(el=>el.title=tr(el.dataset.i18nTitle));
@@ -394,6 +409,7 @@ const browserWords={
 };
 function browserWord(key){return browserWords[lang][key]||key}
 function renderWorkspace(){
+ $('openCompany').hidden=!(workspace.authenticated&&workspace.role==='admin');
  $('signOut').hidden=!workspace.authenticated;$('signOut').textContent=browserWord('signOut');
  $('workspaceRole').hidden=!workspace.authenticated;$('workspaceRole').textContent=[workspace.organization_name,browserWord(workspace.role)].filter(Boolean).join(' · ');
  if(workspace.role==='viewer'){['optimize','saveProfile','deleteProfile','csvFile','addVehicle'].forEach(id=>$(id).disabled=true)}
@@ -440,6 +456,69 @@ async function bootWorkspace(){
  try{const res=await fetch('/session/workspace',{cache:'no-store'});if(res.status===401){location.replace('/login');return}if(!res.ok)throw Error(res.status);workspace=await res.json();workspaceReady=true;renderWorkspace()}catch(e){updateStatus('error',': '+e.message)}
  refreshProfiles();refreshHealth();setInterval(refreshHealth,30000);translate();
 }
+const companyWords={
+ de:{team:'Team',heading:'Team verwalten',note:'Verwalten Sie die Disposition und Lesezugänge Ihres Unternehmens. Administratoren werden vom Betreiber verwaltet.',name:'Name',role:'Rolle',days:'Gültigkeit (Tage)',create:'Mitglied hinzufügen',members:'Mitglieder',audit:'Aktivitätsprotokoll',secret:'Zugangsschlüssel – nur jetzt sichtbar. Sicher an das Mitglied weitergeben.',copy:'Kopieren',clear:'Ausblenden',copied:'Kopiert',issue:'Schlüssel erstellen',disable:'Zugang deaktivieren',confirm:'Mitglied deaktivieren und alle Schlüssel widerrufen?',revoke:'Widerrufen',revokeConfirm:'Diesen Schlüssel widerrufen?',active:'Aktiv',expired:'Abgelaufen',revoked:'Widerrufen',disabled:'Deaktiviert',updated:'Änderung gespeichert',error:'Aktion fehlgeschlagen',empty:'Noch keine Einträge',member_created:'Mitglied erstellt',key_issued:'Schlüssel erstellt',key_revoked:'Schlüssel widerrufen',member_disabled:'Mitglied deaktiviert',role_changed_to_dispatcher:'Rolle: Disposition',role_changed_to_viewer:'Rolle: Nur Lesen'},
+ en:{team:'Team',heading:'Manage team',note:'Manage dispatchers and read-only access for your company. Administrators are managed by the operator.',name:'Name',role:'Role',days:'Validity (days)',create:'Add member',members:'Members',audit:'Activity log',secret:'Access key – visible only now. Share securely with the member.',copy:'Copy',clear:'Hide',copied:'Copied',issue:'Create key',disable:'Disable access',confirm:'Disable this member and revoke all keys?',revoke:'Revoke',revokeConfirm:'Revoke this key?',active:'Active',expired:'Expired',revoked:'Revoked',disabled:'Disabled',updated:'Change saved',error:'Action failed',empty:'No entries yet',member_created:'Member created',key_issued:'Key issued',key_revoked:'Key revoked',member_disabled:'Member disabled',role_changed_to_dispatcher:'Role: Dispatcher',role_changed_to_viewer:'Role: Read only'}
+};
+let memberCache=[],auditCache=[],companyBusy=false;
+function cw(key){return companyWords[lang][key]||key}
+function companyButton(label,fn,disabled=false){const button=document.createElement('button');button.type='button';button.className='btn btn-secondary';button.textContent=cw(label);button.disabled=disabled||companyBusy;button.onclick=fn;return button}
+function companyText(tag,text){const el=document.createElement(tag);el.textContent=text;return el}
+function clearIssued(){ $('issuedKey').value='';$('issuedKeyPanel').hidden=true}
+function showIssued(key){$('issuedKey').value=key;$('issuedKeyPanel').hidden=false}
+function renderCompany(){
+ const labels={openCompany:'team',companyHeading:'heading',companyNote:'note',memberNameLabel:'name',memberRoleLabel:'role',memberDaysLabel:'days',createMember:'create',memberListHeading:'members',auditHeading:'audit',issuedKeyNote:'secret',copyIssuedKey:'copy',clearIssuedKey:'clear'};
+ for(const [id,key] of Object.entries(labels))$(id).textContent=cw(key);
+ for(const opt of $('memberRole').options)opt.textContent=browserWord(opt.value);
+ $('createMember').disabled=companyBusy;
+ const list=$('memberList');list.replaceChildren();
+ const audit=$('auditList');audit.replaceChildren();
+ if(!$('companyDialog').open)return;
+ for(const m of memberCache){
+  const card=document.createElement('div');card.className='panel section';
+  card.append(companyText('strong',m.name+' · '+browserWord(m.role)+' · '+cw(m.active?'active':'disabled')));
+  if(m.role!=='admin'&&m.active){
+   const controls=document.createElement('div');controls.className='flex-spread';controls.style.flexWrap='wrap';controls.style.marginTop='10px';
+   const select=document.createElement('select');select.className='field';select.style.width='auto';select.setAttribute('aria-label',cw('role'));select.disabled=companyBusy;
+   for(const role of ['dispatcher','viewer']){const opt=companyText('option',browserWord(role));opt.value=role;select.append(opt)}select.value=m.role;
+   select.onchange=()=>companyAction('/members/'+m.id+'/role',{role:select.value});
+   controls.append(select,companyButton('issue',()=>companyAction('/members/'+m.id+'/keys',{days:Number($('memberDays').value)},true)),companyButton('disable',()=>{if(confirm(cw('confirm')))companyAction('/members/'+m.id+'/disable')}));
+   card.append(controls);
+  }
+  for(const key of m.keys){
+   const row=document.createElement('div');row.className='history-card';
+   row.append(companyText('small',key.id.slice(0,8)+'… · '+cw(key.status)+' · '+new Date(key.expires_at*1000).toLocaleString(lang==='de'?'de-DE':'en-GB')));
+   if(key.status==='active'&&m.active)row.append(companyButton('revoke',()=>{if(confirm(cw('revokeConfirm')))companyAction('/members/'+m.id+'/keys/'+key.id+'/revoke')}));
+   card.append(row);
+  }
+  list.append(card);
+ }
+ if(!memberCache.length)list.append(companyText('p',cw('empty')));
+ const names=new Map(memberCache.map(m=>[m.id,m.name]));
+ for(const item of auditCache){const row=document.createElement('div');row.className='history-card';row.append(companyText('small',new Date(item.created_at*1000).toLocaleString(lang==='de'?'de-DE':'en-GB')+' · '+(names.get(item.actor_id)||item.actor_id)+' → '+(names.get(item.target_id)||item.target_id)+' · '+cw(item.action)));audit.append(row)}
+ if(!auditCache.length)audit.append(companyText('p',cw('empty')));
+}
+async function companyRefresh(){
+ const responses=await Promise.all([fetch('/api/v1/company/members'),fetch('/api/v1/company/audit')]);
+ if(responses.some(r=>!r.ok))throw Error(responses.find(r=>!r.ok).status);
+ [memberCache,auditCache]=await Promise.all(responses.map(r=>r.json()));
+ renderCompany();
+}
+async function companyAction(path,data={},reveal=false){
+ if(companyBusy)return;companyBusy=true;clearIssued();renderCompany();
+ try{const res=await fetch('/api/v1/company'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  if(!res.ok)throw Error(res.status);const body=await res.json();if(reveal&&$('companyDialog').open)showIssued(body.token);
+  if(path==='/members')$('memberName').value='';
+  $('companyStatus').textContent=cw('updated');await companyRefresh();
+ }catch(e){$('companyStatus').textContent=cw('error')+' ('+e.message+')'}
+ finally{companyBusy=false;renderCompany()}
+}
+$('openCompany').onclick=async()=>{clearIssued();memberCache=[];auditCache=[];$('companyStatus').textContent='';$('companyDialog').showModal();renderCompany();try{await companyRefresh()}catch(e){$('companyStatus').textContent=cw('error')+' ('+e.message+')'}};
+$('closeCompany').onclick=()=>$('companyDialog').close();
+$('companyDialog').addEventListener('close',()=>{clearIssued();memberCache=[];auditCache=[];renderCompany()});
+$('memberForm').onsubmit=e=>{e.preventDefault();companyAction('/members',{name:$('memberName').value,role:$('memberRole').value,days:Number($('memberDays').value)},true)};
+$('copyIssuedKey').onclick=async()=>{const field=$('issuedKey');field.select();try{await navigator.clipboard.writeText(field.value);$('companyStatus').textContent=cw('copied')}catch(_){field.focus();field.select()}};
+$('clearIssuedKey').onclick=clearIssued;
 translate();bootWorkspace();
 </script>
 </body>
