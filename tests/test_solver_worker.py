@@ -27,6 +27,14 @@ async def test_supervisor_success():
 
 
 @pytest.mark.asyncio
+async def test_supervisor_accepts_native_startup_output():
+    await _supervise(
+        child("print('native startup log',flush=True); " + READY_CODE + "sys.exit(0)"),
+        execution_seconds=5, startup_seconds=5,
+    )
+
+
+@pytest.mark.asyncio
 async def test_supervisor_startup_timeout():
     with pytest.raises(WorkerTimeout, match="startup"):
         await _supervise(child("import time; time.sleep(60)"),
