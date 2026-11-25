@@ -26,7 +26,7 @@ from app.api.routes import router
 from app.api.company import router as company_router
 from app.api.planning import router as planning_router
 from app.services.jobs import JobManager
-from app.services import auth, storage
+from app.services import auth, storage, insights
 from app.services.solver_worker import isolated_enabled
 from app.solver.engine import warmup_solver
 
@@ -140,6 +140,12 @@ def login_page():
     if not auth.enabled():
         return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "login.html", media_type="text/html")
+
+
+@app.get("/api/v1/insights")
+def business_insights(request: Request):
+    actor = auth.principal(request)
+    return insights.overview(actor.organization_id)
 
 
 @app.get("/session/workspace")
