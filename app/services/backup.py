@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -74,6 +75,7 @@ def _native(program,args,url):
     env = {k:v for k,v in os.environ.items() if not k.startswith("PG")}
     env.update({names[k]:v for k,v in settings.items()})
     env["PGCONNECT_TIMEOUT"] = "5"
+    env.setdefault("PGPORT","5432")
     try:
         subprocess.run([program,*args],env=env,stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
@@ -107,9 +109,9 @@ def restore_postgres(source,target_url):
     settings = conninfo_to_dict(target_url)
     if not all(settings.get(k) for k in ("dbname","host","user")):
         raise ValueError("Restore requires explicit database, host and user")
-    with psycopg.connect(target_url,connect_timeout=5) as conn:
+    with psycopg.connect(target_url,connect_timeout=5,port=settings.get("port","5432")) as conn:
         target_name = conn.execute("SELECT current_database()").fetchone()[0]
-        if target_name in ("postgres","template0","template1"):
+        if target_name in ("postgres","template0","template1") or not re.fullmatch(r"[A-Za-z0-9_]+",target_name):
             raise RuntimeError("Target must be a dedicated database")
         source_url = storage.database_url()
         if source_url:
