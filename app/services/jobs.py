@@ -23,6 +23,7 @@ def now():
 class Job:
     id: str
     created_at: str
+    organization_id: str | None = None
     status: str = "queued"
     started_at: str | None = None
     finished_at: str | None = None
@@ -56,24 +57,24 @@ class JobManager:
         self.closed = False
 
     def submit(self, execute: Callable[[], Awaitable[dict]],
-               persist: Callable[[dict], Awaitable[None]]) -> Job:
+               persist: Callable[[dict], Awaitable[None]], *, organization_id=None) -> Job:
         if self.closed or len(self.pending) >= self.max_queued:
             raise HTTPException(503, "Optimization job queue is full or unavailable",
                                 headers={"Retry-After": "1"})
-        job = Job(uuid4().hex, now())
+        job = Job(uuid4().hex, now(), organization_id=organization_id)
         self.jobs[job.id] = job
         self.pending[job.id] = (execute, persist)
         self._dispatch()
         return job
 
-    def get(self, job_id):
+    def get(self, job_id, organization_id=None):
         job = self.jobs.get(job_id)
-        if job is None:
+        if job is None or job.organization_id != organization_id:
             raise HTTPException(404, "Optimization job not found")
         return job
 
-    def cancel(self, job_id):
-        job = self.get(job_id)
+    def cancel(self, job_id, organization_id=None):
+        job = self.get(job_id, organization_id)
         if job.status in TERMINAL:
             return job
         if job.status == "finalizing":
@@ -140,13 +141,13 @@ class JobManager:
     async def close(self):
         self.closed = True
         for key in list(self.pending):
-            self.cancel(key)
+            self.cancel(key, self.jobs[key].organization_id)
         tasks = []
         for key in list(self.active):
             job = self.jobs.get(key)
             if job is not None and job.task is not None:
                 tasks.append(job.task)
                 if job.status == "running":
-                    self.cancel(key)
+                    self.cancel(key, job.organization_id)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
