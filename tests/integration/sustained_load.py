@@ -42,7 +42,10 @@ def verify_stack():
         raise RuntimeError("Unexpected API port mapping")
     if checked("exec","-T","api","printenv","ROUTEPILOT_LOAD_TEST") != "disposable":
         raise RuntimeError("Disposable integration marker missing")
-    return {name:checked("ps","-q",name) for name in ("api","postgres","osrm")}
+    ids={name:checked("ps","-q",name) for name in ("api","postgres","osrm")}
+    if any(not re.fullmatch(r"[a-f0-9]{12,64}",ident) for ident in ids.values()):
+        raise RuntimeError("Expected exactly one running container per service")
+    return ids
 
 
 def make_request(graph, n, seed, index, budget, iterations):
@@ -143,6 +146,8 @@ def sample(ids):
             values[name]={"cpu_percent":float(data["CPUPerc"].rstrip("%")),
                           "memory_mib":mib(data["MemUsage"].split("/")[0]),
                           "pids":int(data["PIDs"])}
+            if not all(math.isfinite(v) and v>=0 for v in values[name].values()):
+                values[name]=None
         except (ValueError,KeyError,OSError,subprocess.SubprocessError):
             values[name]=None
     return values
@@ -191,8 +196,14 @@ async def observe(client, request, mode):
 
 async def run(args, ids):
     # Provision one isolated company per virtual client, not per request.
-    keys=[credentials("Synthetic load company "+str(i),"dispatcher")[1:]
-          for i in range(max(args.concurrency))]
+    keys=[]
+    try:
+        for i in range(max(args.concurrency)):
+            keys.append(credentials("Synthetic load company "+str(i),"dispatcher")[1:])
+    except Exception:
+        for key,_ in keys:
+            operator("revoke-key",key)
+        raise
     samples, records, summaries=[],[],[]
     stop=asyncio.Event()
     t0=time.monotonic()
