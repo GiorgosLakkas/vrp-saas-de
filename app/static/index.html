@@ -209,7 +209,7 @@ const rows=scenario.orders.filter(o=>o.id.toLowerCase().includes(orderQuery)).sl
 $('ordersPreview').innerHTML='<table><thead><tr><th>#</th><th>'+tr('orderID')+'</th><th>'+tr('loadLabel')+'</th></tr></thead><tbody>'+
 rows.map((o,i)=>'<tr><td>'+String(i+1)+'</td><td>'+esc(o.id)+'</td><td>'+fmt(o.demand)+'</td></tr>').join('')+'</tbody></table>';
 }
-function setScenario(data,keepDraft=false){if(!keepDraft)loadedDraft=null;scenario=data;result=null;selectedRoute=null;$('depotLat').value=data.depot.lat;$('depotLon').value=data.depot.lon;$('depotAddress').value=data.depot.address||'';$('arbzg').checked=!!data.solver_config?.enforce_arbzg_breaks;$('earliestDeparture').value=(data.solver_config?.earliest_departure_seconds||0)/60;$('latestDeparture').value=(data.solver_config?.latest_departure_seconds||0)/60;$('budget').value=data.solver_config?.time_limit_seconds||3;$('budgetLabel').textContent=$('budget').value+'s';fleetRender();showOrders();$('manifests').className='manifest-empty';$('manifests').textContent=tr('none');$('exportManifests').disabled=true;$('exportUnassigned').disabled=true;$('printManifests').disabled=true;Object.entries({distanceKpi:'—',distanceSub:'—',roiKpi:'—',fleetKpi:'—',fleetSub:'—',feasibleKpi:'—',warningCount:'—',speedKpi:'—',sourceKpi:'—'}).forEach(([k,v])=>$(k).textContent=v);plot();updateMapEmpty();updateMapFooter();}
+function setScenario(data,keepDraft=false){if(!keepDraft)loadedDraft=null;scenario=data;result=null;selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();$('depotLat').value=data.depot.lat;$('depotLon').value=data.depot.lon;$('depotAddress').value=data.depot.address||'';$('arbzg').checked=!!data.solver_config?.enforce_arbzg_breaks;$('earliestDeparture').value=(data.solver_config?.earliest_departure_seconds||0)/60;$('latestDeparture').value=(data.solver_config?.latest_departure_seconds||0)/60;$('budget').value=data.solver_config?.time_limit_seconds||3;$('budgetLabel').textContent=$('budget').value+'s';fleetRender();showOrders();$('manifests').className='manifest-empty';$('manifests').textContent=tr('none');$('exportManifests').disabled=true;$('exportUnassigned').disabled=true;$('printManifests').disabled=true;Object.entries({distanceKpi:'—',distanceSub:'—',roiKpi:'—',fleetKpi:'—',fleetSub:'—',feasibleKpi:'—',warningCount:'—',speedKpi:'—',sourceKpi:'—'}).forEach(([k,v])=>$(k).textContent=v);plot();updateMapEmpty();updateMapFooter();}
 function fleetRender(){let list=$('vehicleList');list.innerHTML='';(scenario?.vehicles||[]).forEach((v,i)=>{let d=document.createElement('div');d.className='fleet-row';d.innerHTML=`<input aria-label="${tr('vehicleID')}" class="field" value="${esc(v.id)}"><input aria-label="${tr('capacity')}" type="number" min="1" class="field" value="${v.capacity}"><input aria-label="${tr('shiftHours')}" type="number" min="1" max="24" step="0.5" class="field" value="${num(v.max_shift_seconds)/3600||8}"><button class="remove-vehicle" aria-label="${tr('removeVehicle')}">×</button>`;const inputs=d.querySelectorAll('input');inputs[0].onchange=e=>v.id=e.target.value;inputs[1].onchange=e=>{v.capacity=num(e.target.value);showOrders()};inputs[2].onchange=e=>v.max_shift_seconds=num(e.target.value)*3600;d.querySelector('button').onclick=()=>{scenario.vehicles.splice(i,1);fleetRender();showOrders()};list.append(d)})}
 $('addVehicle').onclick=()=>{if(!scenario)setScenario({depot:{lat:48.1351,lon:11.582,address:''},orders:[],vehicles:[],solver_config:{}});scenario.vehicles.push({id:'VAN-'+(scenario.vehicles.length+1),capacity:100,max_shift_seconds:28800});fleetRender();showOrders()};$('budget').oninput=e=>$('budgetLabel').textContent=e.target.value+'s';$('loadDemo').onclick=async()=>{try{let r=await fetch('/api/v1/demo-scenario');if(!r.ok)throw Error(r.status);setScenario(await r.json());updateStatus('ready')}catch(e){updateStatus('error',': '+e.message)}};
 function parseCSV(text){text=text.replace(/^\uFEFF/,'').trim();const lines=text.split(/\r?\n/).filter(Boolean);if(lines.length<2)throw Error(tr('csvEmpty'));const delimiter=(lines[0].match(/;/g)||[]).length>(lines[0].match(/,/g)||[]).length?';':',';function cells(line){let out=[],value='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++}else quoted=!quoted}else if(c===delimiter&&!quoted){out.push(value.trim());value=''}else value+=c}if(quoted)throw Error(tr('csvQuote'));out.push(value.trim());return out}const headers=cells(lines[0]).map(x=>x.trim().toLowerCase());for(const col of ['id','demand'])if(!headers.includes(col))throw Error(tr('csvColumn')+col);
@@ -347,7 +347,7 @@ function renderProfileOptions(selectedId=$('profileSelect').value){
 const select=$('profileSelect');
 select.innerHTML='<option value="">'+tr('chooseFleet')+'</option>'+profilesCache.map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('');
 select.value=profilesCache.some(p=>String(p.id)===String(selectedId))?String(selectedId):'';
-$('deleteProfile').disabled=!select.value;
+$('deleteProfile').disabled=!select.value||workspace.role==='viewer';
 }
 async function refreshProfiles(selectedId=''){
 try{const response=await fetch('/api/v1/profiles',{cache:'no-store'});if(!response.ok)throw Error(response.status);profilesCache=await response.json();renderProfileOptions(selectedId)}
@@ -373,7 +373,7 @@ if(!selected)return;
 const orders=scenario?.orders||[];
 setScenario({depot:{...selected.depot},vehicles:selected.vehicles.map(v=>({...v})),solver_config:{...selected.solver_config},orders,scenario_name:selected.name});
 $('profileSelect').value=String(selected.id);
-$('deleteProfile').disabled=false;
+$('deleteProfile').disabled=workspace.role==='viewer';
 updateStatus('profileLoaded');
 };
 $('deleteProfile').onclick=async()=>{
@@ -539,8 +539,8 @@ $('memberForm').onsubmit=e=>{e.preventDefault();companyAction('/members',{name:$
 $('copyIssuedKey').onclick=async()=>{const field=$('issuedKey');field.select();try{await navigator.clipboard.writeText(field.value);$('companyStatus').textContent=cw('copied')}catch(_){field.focus();field.select()}};
 $('clearIssuedKey').onclick=clearIssued;
 const planningWords={
- de:{planning:'Planungen',orders:'Aufträge bearbeiten',current:'Aktuell',unsaved:'Nicht gespeicherte Planung',name:'Name',copy:'Als neue Planung speichern',save:'Änderungen speichern',search:'Suchen',open:'Öffnen',remove:'Löschen',confirm:'Diese gespeicherte Planung löschen?',replace:'Aktuelle Planung durch gespeicherten Entwurf ersetzen? Nicht gespeicherte Änderungen gehen verloren.',empty:'Keine Treffer',saved:'Planung gespeichert',conflict:'Planung wurde geändert. Neu laden oder als Kopie speichern.',error:'Aktion fehlgeschlagen',newOrder:'Neuer Auftrag',order:'Auftrag',lat:'Breitengrad',lon:'Längengrad',demand:'Menge',service:'Service (Min.)',earliest:'Frühestens (Min.)',latest:'Spätestens (Min.)',priority:'Priorität (0–100)',editNote:'Zeitfenster relativ zum Planungsbeginn. Leer = keine Grenze. Änderungen erfordern eine neue Optimierung.',apply:'Auftrag übernehmen',invalid:'Ungültige oder doppelte Auftragsdaten',limit:'Maximal 250 Aufträge',updated:'Auftrag übernommen',close:'Schließen'},
- en:{planning:'Saved plans',orders:'Edit orders',current:'Current',unsaved:'Unsaved plan',name:'Name',copy:'Save as new plan',save:'Save changes',search:'Search',open:'Open',remove:'Delete',confirm:'Delete this saved plan?',replace:'Replace the current plan with this saved draft? Unsaved changes will be lost.',empty:'No matches',saved:'Plan saved',conflict:'Plan changed. Reload or save as a copy.',error:'Action failed',newOrder:'New order',order:'Order',lat:'Latitude',lon:'Longitude',demand:'Demand',service:'Service (min)',earliest:'Earliest (min)',latest:'Latest (min)',priority:'Priority (0–100)',editNote:'Time windows are relative to planning start. Blank = no bound. Changes require a new optimization.',apply:'Apply order',invalid:'Invalid or duplicate order data',limit:'Maximum 250 orders',updated:'Order applied',close:'Close'}
+ de:{planning:'Planungen',orders:'Aufträge bearbeiten',current:'Aktuell',unsaved:'Nicht gespeicherte Planung',name:'Name',copy:'Als neue Planung speichern',save:'Änderungen speichern',search:'Suchen',open:'Öffnen',remove:'Löschen',confirm:'Diese gespeicherte Planung löschen?',confirmOrder:'Diesen Auftrag entfernen?',replace:'Aktuelle Planung durch gespeicherten Entwurf ersetzen? Nicht gespeicherte Änderungen gehen verloren.',empty:'Keine Treffer',saved:'Planung gespeichert',conflict:'Planung wurde geändert. Neu laden oder als Kopie speichern.',error:'Aktion fehlgeschlagen',newOrder:'Neuer Auftrag',order:'Auftrag',lat:'Breitengrad',lon:'Längengrad',demand:'Menge',service:'Service (Min.)',earliest:'Frühestens (Min.)',latest:'Spätestens (Min.)',priority:'Priorität (0–100)',editNote:'Zeitfenster relativ zum Planungsbeginn. Leer = keine Grenze. Änderungen erfordern eine neue Optimierung.',apply:'Auftrag übernehmen',invalid:'Ungültige oder doppelte Auftragsdaten',limit:'Maximal 250 Aufträge',updated:'Auftrag übernommen',close:'Schließen'},
+ en:{planning:'Saved plans',orders:'Edit orders',current:'Current',unsaved:'Unsaved plan',name:'Name',copy:'Save as new plan',save:'Save changes',search:'Search',open:'Open',remove:'Delete',confirm:'Delete this saved plan?',confirmOrder:'Remove this order?',replace:'Replace the current plan with this saved draft? Unsaved changes will be lost.',empty:'No matches',saved:'Plan saved',conflict:'Plan changed. Reload or save as a copy.',error:'Action failed',newOrder:'New order',order:'Order',lat:'Latitude',lon:'Longitude',demand:'Demand',service:'Service (min)',earliest:'Earliest (min)',latest:'Latest (min)',priority:'Priority (0–100)',editNote:'Time windows are relative to planning start. Blank = no bound. Changes require a new optimization.',apply:'Apply order',invalid:'Invalid or duplicate order data',limit:'Maximum 250 orders',updated:'Order applied',close:'Close'}
 };
 let loadedDraft=null,draftCache=[],draftBusy=false;
 function pw(k){return planningWords[lang][k]||k}
@@ -559,7 +559,7 @@ function renderPlanning(){
  $('draftCurrent').textContent=loadedDraft?pw('current')+': '+loadedDraft.name+' · v'+loadedDraft.revision:pw('unsaved');
  $('saveDraftCopy').disabled=!mayEdit()||draftBusy||!scenario;
  $('saveDraftUpdate').disabled=!mayEdit()||draftBusy||!loadedDraft||!scenario;
- $('draftName').disabled=!mayEdit()||draftBusy;
+ $('draftName').disabled=!mayEdit()||draftBusy;$('closePlanning').disabled=draftBusy;
  if($('orderSelect').options.length)$('orderSelect').options[0].textContent=pw('newOrder');
  const list=$('draftList');list.replaceChildren();
  if(!$('planningDialog').open)return;
@@ -583,12 +583,12 @@ async function openDraft(item){if(scenario&&!confirm(pw('replace')))return;await
 async function saveDraft(update){
  if(!mayEdit()||!scenario||update&&!loadedDraft)return;
  const name=$('draftName').value.trim();if(!name){$('draftName').focus();return}
- const payload={name,scenario:draftSnapshot()};if(update)payload.revision=loadedDraft.revision;
- await draftAction(async()=>{const data=await planningRequest(update?'/'+loadedDraft.id:'',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});loadedDraft=data;scenario.scenario_name=data.name;$('draftStatus').textContent=pw('saved');await refreshDrafts()})
+ const payload={name,scenario:draftSnapshot()}, source=scenario, target=loadedDraft;if(update)payload.revision=target.revision;
+ await draftAction(async()=>{const data=await planningRequest(update?'/'+target.id:'',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(scenario===source){loadedDraft=data;scenario.scenario_name=data.name;}$('draftStatus').textContent=pw('saved');await refreshDrafts()})
 }
 async function deleteDraft(item){if(!mayEdit()||!confirm(pw('confirm')))return;await draftAction(async()=>{await planningRequest('/'+item.id+'?revision='+item.revision,{method:'DELETE'});if(loadedDraft?.id===item.id)loadedDraft=null;await refreshDrafts()})}
 $('openPlanning').onclick=()=>{if(!workspaceReady)return;$('draftName').value=loadedDraft?.name||scenario?.scenario_name||'';$('draftStatus').textContent='';$('planningDialog').showModal();draftAction(refreshDrafts)};
-$('closePlanning').onclick=()=>$('planningDialog').close();
+$('closePlanning').onclick=()=>{if(!draftBusy)$('planningDialog').close()};$('planningDialog').addEventListener('cancel',e=>{if(draftBusy)e.preventDefault()});
 $('saveDraftCopy').onclick=()=>saveDraft(false);$('saveDraftUpdate').onclick=()=>saveDraft(true);$('draftSearch').oninput=renderPlanning;$('historySearch').oninput=renderHistory;
 function orderForm(index){
  const o=scenario?.orders[index];const values={editOrderId:o?.id||'',editLat:o?.lat??'',editLon:o?.lon??'',editDemand:o?.demand??0,editService:(o?.service_seconds??0)/60,editEarliest:o?.earliest_seconds==null?'':o.earliest_seconds/60,editLatest:o?.latest_seconds==null?'':o.latest_seconds/60,editPriority:o?.priority??0};
@@ -612,7 +612,7 @@ $('orderForm').onsubmit=e=>{
  const draft=draftSnapshot();if(index<0)draft.orders.push(order);else draft.orders[index]=order;
  setScenario(draft,true);refreshOrderEditor(index<0?draft.orders.length-1:index);$('orderEditStatus').textContent=pw('updated');
 };
-$('removeOrder').onclick=()=>{if(!mayEdit())return;const index=Number($('orderSelect').value);if(index<0||!confirm(pw('confirm')))return;const draft=draftSnapshot();draft.orders.splice(index,1);setScenario(draft,true);refreshOrderEditor()};
+$('removeOrder').onclick=()=>{if(!mayEdit())return;const index=Number($('orderSelect').value);if(index<0||!confirm(pw('confirmOrder')))return;const draft=draftSnapshot();draft.orders.splice(index,1);setScenario(draft,true);refreshOrderEditor()};
 translate();bootWorkspace();
 </script>
 </body>
