@@ -17,3 +17,6 @@ __pycache__/
 
 # Locally built browser assets
 /app/static/vendor/
+
+# Database archives must never be committed.
+/backups/

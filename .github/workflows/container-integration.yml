@@ -29,10 +29,15 @@ jobs:
           docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-extract -p /opt/car.lua /data/routepilot.osm
           docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-partition /data/routepilot.osrm
           docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-customize /data/routepilot.osrm
+      - name: Validate deployment preflight
+        run: bash -n scripts/release_stack.sh && bash scripts/release_stack.sh --check
       - name: Build and start disposable stack
         run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing up -d --build
       - name: Verify HTTP, authentication, persistence and road routing
         run: python tests/integration/http_smoke.py
+      - name: Verify container readiness and private telemetry
+        run: |
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing exec -T api python -c "import urllib.request,json; root='http://localhost:8000'; assert json.load(urllib.request.urlopen(root+'/ready',timeout=8))['status']=='ready'; assert json.load(urllib.request.urlopen(root+'/ops/metrics',timeout=8))['http']"
       - name: Verify authenticated workspace in Chromium
         run: python tests/integration/browser_smoke.py
       - name: Verify real worker lifecycle and cancellation inside container

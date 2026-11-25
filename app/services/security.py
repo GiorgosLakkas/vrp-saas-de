@@ -115,7 +115,7 @@ class ProductionGuard:
         expected = urlsplit(browser_origin()).netloc.lower()
         # Only the internal loopback container health probe may use plain HTTP.
         peer = (scope.get("client") or ("unknown", 0))[0]
-        internal_health = (path == "/health" and peer in ("127.0.0.1", "::1")
+        internal_health = (path in ("/health", "/live", "/ready", "/ops/metrics") and peer in ("127.0.0.1", "::1")
                            and hosts in (["localhost:8000"], ["127.0.0.1:8000"]))
         if not internal_health and (hosts != [expected] or scope.get("scheme") != "https"):
             await reject("Untrusted host or insecure transport", 400)(scope, receive, send)
