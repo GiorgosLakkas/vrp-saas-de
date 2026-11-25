@@ -59,7 +59,7 @@ class DurableJobManager:
             if not self.healthy or self.closed:
                 raise HTTPException(503,"Durable job supervisor unavailable")
             result = await self._storage(self.journal.cancel,job_id,owner)
-            if result["status"] == "cancelling" and self.active_id == job_id and self.active is not None:
+            if result["status"] == "cancelling" and self.active_id == job_id and self.active is not None and self.active.cancelling() == 0:
                 self.active.cancel()
             return result
 
