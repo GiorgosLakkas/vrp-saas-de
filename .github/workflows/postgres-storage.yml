@@ -33,5 +33,7 @@ jobs:
           python-version: '3.11'
       - name: Install storage test dependencies
         run: pip install -r requirements.txt
+      - name: Install native PostgreSQL backup tools
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
       - name: Validate SQLite and PostgreSQL contracts
-        run: python -m pytest -v tests/test_storage_backends.py
+        run: python -m pytest -v tests/test_storage_backends.py tests/test_postgres_restore.py
