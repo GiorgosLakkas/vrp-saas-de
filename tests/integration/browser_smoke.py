@@ -70,6 +70,9 @@ def main():
         assert submitted.value.status == 202
         expect(page.locator("#jobState")).to_have_text("Completed", timeout=90000)
         expect(page.locator("#cancelJob")).to_be_disabled()
+        page.locator("#openJobs").click()
+        expect(page.locator("#recentJobs")).to_contain_text("Completed")
+        page.locator("#closeJobs").click()
         expect(page.locator("#roiKpi")).to_have_text("—")
         page.locator("#openInsights").click()
         expect(page.locator("#insightsSummary")).to_contain_text("Retained attempts")
