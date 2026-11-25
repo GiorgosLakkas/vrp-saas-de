@@ -102,6 +102,25 @@ def backend(request, monkeypatch, tmp_path):
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
 
 
+def test_production_session_cap_cross_backend(backend, monkeypatch):
+    from app.services import auth
+    from fastapi import HTTPException
+    monkeypatch.setenv("ROUTEPILOT_DEPLOYMENT_MODE", "production")
+    org = auth.create_organization("Session limit")
+    account = auth.create_account(org, "Dispatcher", "dispatcher")
+    _, token = auth.issue_key(account)
+    sessions = []
+    for _ in range(auth.MAX_SESSIONS_PER_KEY):
+        session, _ = auth.create_session(token)
+        sessions.append(session)
+    with pytest.raises(HTTPException) as exc:
+        auth.create_session(token)
+    assert exc.value.status_code == 429
+    auth.end_session(sessions[0])
+    new_session, _ = auth.create_session(token)
+    assert auth.session_actor(new_session).organization_id == org
+
+
 def test_cross_backend_crud_retention_and_concurrent_writes(backend):
     # Concurrent initialization on an empty schema is part of the contract.
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -239,22 +258,3 @@ def test_planning_drafts_cross_backend_and_concurrent_revision(backend):
     assert exc.value.status_code == 404
     planning.delete_scenario(org, item["id"], 2)
     assert planning.list_scenarios(org) == []
-
-
-def test_production_session_cap_cross_backend(backend, monkeypatch):
-    from app.services import auth
-    from fastapi import HTTPException
-    monkeypatch.setenv("ROUTEPILOT_DEPLOYMENT_MODE", "production")
-    org = auth.create_organization("Session limit")
-    account = auth.create_account(org, "Dispatcher", "dispatcher")
-    _, token = auth.issue_key(account)
-    sessions = []
-    for _ in range(auth.MAX_SESSIONS_PER_KEY):
-        session, _ = auth.create_session(token)
-        sessions.append(session)
-    with pytest.raises(HTTPException) as exc:
-        auth.create_session(token)
-    assert exc.value.status_code == 429
-    auth.end_session(sessions[0])
-    new_session, _ = auth.create_session(token)
-    assert auth.session_actor(new_session).organization_id == org
