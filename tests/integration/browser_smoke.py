@@ -35,7 +35,7 @@ def main(base='http://localhost:8000', *, test_tls=False):
         assert token not in page.evaluate("JSON.stringify(localStorage)")
         page.locator("#csvFile").set_input_files({
             "name": "synthetic.csv", "mimeType": "text/csv",
-            "buffer": b"id,lat,lon,demand\nA,48.137,11.584,3\nB,48.133,11.580,2\n",
+            "buffer": b"id,lat,lon,demand\n=1+1,48.137,11.584,3\nB,48.133,11.580,2\n",
         })
         expect(page.locator("#orderCount")).to_contain_text("2")
         # Save a complete draft and edit an individual order without reimporting.
@@ -81,7 +81,7 @@ def main(base='http://localhost:8000', *, test_tls=False):
         import csv
         with export.value.path().open(encoding="utf-8-sig",newline="") as stream:
             rows=list(csv.DictReader(stream,delimiter=";"))
-        assert sorted(row["order_id"] for row in rows)==["A","B"]
+        assert sorted(row["order_id"] for row in rows)==["'=1+1","B"]
         if test_tls:
             assert not page.evaluate("window.rpScriptViolations")
         page.locator("#openJobs").click()
