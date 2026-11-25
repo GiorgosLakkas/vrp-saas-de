@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import logging
 import os
 import pickle
 import sys
@@ -21,6 +22,7 @@ from pathlib import Path
 _SLOTS = threading.BoundedSemaphore(2)
 STARTUP_TIMEOUT_SECONDS = 30.0
 READY = b"ROUTEPILOT_READY\n"
+logger = logging.getLogger(__name__)
 
 
 class WorkerError(RuntimeError):
@@ -46,22 +48,31 @@ async def _supervise(argv, *, execution_seconds, startup_seconds, env=None):
     proc = None
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, env=env,
+        stderr=None, env=env,
     ))
     try:
         # Do not abandon a subprocess creation on request cancellation.
         proc = await asyncio.shield(launch)
         try:
-            ready = await asyncio.wait_for(proc.stdout.readline(), startup_seconds)
+            async def wait_ready():
+                # Native libraries can emit startup text before the handshake.
+                # Do not mistake their stdout for a protocol failure.
+                while True:
+                    line = await proc.stdout.readline()
+                    if not line or line == READY:
+                        return line
+            ready = await asyncio.wait_for(wait_ready(), startup_seconds)
         except asyncio.TimeoutError as exc:
             raise WorkerTimeout("Solver worker startup timed out") from exc
         if ready != READY:
+            logger.warning("Solver worker exited before readiness (return code %s)", proc.returncode)
             raise WorkerError("Solver worker did not become ready")
         try:
             await asyncio.wait_for(proc.communicate(b"1"), execution_seconds)
         except asyncio.TimeoutError as exc:
             raise WorkerTimeout("Solver worker execution timed out") from exc
         if proc.returncode != 0:
+            logger.warning("Solver worker exited with return code %s", proc.returncode)
             raise WorkerError("Solver worker exited unsuccessfully")
     except OSError as exc:
         raise WorkerError("Solver worker could not be started") from exc
@@ -106,7 +117,6 @@ async def run_isolated(kind, args, kwargs, *, execution_seconds):
             env = dict(os.environ)
             env.update({k: "1" for k in (
                 "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
-                "NUMBA_NUM_THREADS",
             )})
             await _supervise(
                 [sys.executable, "-m", "app.services.solver_worker",
@@ -154,4 +164,14 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as exc:
+        # No input values, paths, coordinates or raw exception text in logs.
+        # The exception type and Python source locations diagnose startup
+        # failures without returning internal details to the HTTP client.
+        import traceback
+        frames = traceback.extract_tb(exc.__traceback__)
+        locations = " -> ".join(f"{Path(f.filename).name}:{f.lineno}:{f.name}" for f in frames)
+        print(f"Solver worker error: {type(exc).__name__}: {locations}", file=sys.stderr, flush=True)
+        raise SystemExit(1) from None
