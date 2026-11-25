@@ -48,7 +48,7 @@ def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
     assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
     assert db.add_profile("New", {}, [], {})["id"] > 17
     with sqlite3.connect(sqlite_path) as conn:
-        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,)]
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,)]
 
 
 def test_newer_schema_rejected(sqlite_path):
@@ -169,3 +169,18 @@ def test_organization_scope_and_credentials_cross_backend(backend):
     assert db.get_run(rb, b)["response"] == response
     assert revoke_key(key_id)
     assert authenticate(token) is None
+
+
+def test_browser_session_cross_backend(backend):
+    from app.services import auth
+    org = auth.create_organization('Browser')
+    account = auth.create_account(org, 'Dispatcher', 'dispatcher')
+    key, token = auth.issue_key(account)
+    session, lifetime = auth.create_session(token)
+    assert 0 < lifetime <= auth.SESSION_SECONDS
+    assert auth.session_actor(session).organization_id == org
+    auth.end_session(session)
+    assert auth.session_actor(session) is None
+    session, _ = auth.create_session(token)
+    auth.revoke_key(key)
+    assert auth.session_actor(session) is None
