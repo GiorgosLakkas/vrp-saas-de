@@ -48,6 +48,7 @@ from app.services.solver_worker import (
 )
 from app import db
 from app.services.auth import Principal, principal
+from app.services.durable_jobs import DurableJobManager
 from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
 from app.solver.mip_repair import MipRepairConfig
@@ -575,6 +576,9 @@ async def submit_optimization_job(
 ):
     manager = _job_manager(http_request)
 
+    if isinstance(manager, DurableJobManager):
+        return await manager.submit(actor.organization_id, request.model_dump(mode='json'))
+
     async def execute():
         result = await _optimize(
             request, osrm_base_url, matrix_provider,
@@ -588,14 +592,29 @@ async def submit_optimization_job(
     return manager.submit(execute, persist_result, organization_id=actor.organization_id).snapshot()
 
 
+@router.get("/optimization-jobs")
+async def list_optimization_jobs(http_request: Request, actor: Principal = Depends(principal)):
+    manager = _job_manager(http_request)
+    if isinstance(manager, DurableJobManager):
+        return await manager.list(actor.organization_id)
+    return [{key: value for key, value in job.snapshot().items() if key != "result"}
+            for job in reversed(list(manager.jobs.values())) if job.organization_id == actor.organization_id]
+
+
 @router.get("/optimization-jobs/{job_id}")
 async def get_optimization_job(job_id: str, http_request: Request, actor: Principal = Depends(principal)):
-    return _job_manager(http_request).get(job_id, actor.organization_id).snapshot()
+    manager = _job_manager(http_request)
+    if isinstance(manager, DurableJobManager):
+        return await manager.get(job_id, actor.organization_id)
+    return manager.get(job_id, actor.organization_id).snapshot()
 
 
 @router.delete("/optimization-jobs/{job_id}")
 async def cancel_optimization_job(job_id: str, http_request: Request, actor: Principal = Depends(principal)):
-    return _job_manager(http_request).cancel(job_id, actor.organization_id).snapshot()
+    manager = _job_manager(http_request)
+    if isinstance(manager, DurableJobManager):
+        return await manager.cancel(job_id, actor.organization_id)
+    return manager.cancel(job_id, actor.organization_id).snapshot()
 
 
 @router.get("/auth/me")
