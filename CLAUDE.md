@@ -524,3 +524,32 @@ Keep this separation strict:
 - Use disposable stack only: integration Compose includes test-only database
   credentials and teardown deletes its volumes. Do not reuse a customer
   project or database. No solver changes or additional paid services.
+
+
+### Sprint 12A — authenticated browser workspace and asynchronous UX
+
+- Private beta sign-in exchanges an existing operator-issued high-entropy
+  access key for a separate opaque session token. Schema v3 stores session
+  digests only, expiry at most eight hours and never beyond the key expiry.
+  Revoking the key invalidates all linked sessions; logout deletes that
+  session. No keys in browser storage; only language preference persists.
+- Required mode redirects anonymous dashboard visitors to /login. Cookie
+  authentication uses HttpOnly, SameSite=Strict, Secure on configured HTTPS.
+  State-changing cookie requests and login/logout require an exact configured
+  Origin. ROUTEPILOT_PUBLIC_ORIGIN defaults to http://localhost:8000;
+  HTTP is permitted only for loopback development. No password or public
+  registration system. Bearer API clients and trusted local mode stay intact.
+- Docker builds local pinned MapLibre/Tailwind assets; required mode rejects
+  missing assets rather than loading external JS and applies a self-only
+  script CSP (existing inline dashboard JS still allowed). Local source
+  development requires bash scripts/build_frontend.sh with Node/npm.
+  Dependency transitive versions are not locked; complete CSP/XSS audit and
+  production TLS/proxy configuration remain outstanding.
+- Workspace header displays company/role and sign-out. Isolated mode submits
+  async jobs, polls truthful status, enables cancellation only when allowed,
+  and rejects stale result rendering if the scenario changed. No percentage
+  estimate; no persistent job polling across reload or multi-tab coordination.
+- Browser smoke uses actual Chromium against disposable Compose; verifies
+  login, local map library, cookie properties, CSV upload, async solve,
+  translation and logout. Tile network blocked in automated browser smoke.
+  CI must pass before merge. No paid infrastructure.

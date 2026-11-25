@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -125,6 +125,16 @@ def _migrate(db):
         db.execute("CREATE INDEX profiles_organization_idx ON fleet_profiles(organization_id,id)")
         db.execute("CREATE INDEX runs_organization_idx ON optimization_runs(organization_id,id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (2,))
+    if 3 not in versions:
+        db.execute("""
+            CREATE TABLE browser_sessions (
+                token_digest TEXT PRIMARY KEY,
+                key_id TEXT NOT NULL REFERENCES access_keys(id),
+                expires_at BIGINT NOT NULL
+            )
+        """)
+        db.execute("CREATE INDEX browser_sessions_expiry_idx ON browser_sessions(expires_at)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (3,))
     db.raw.commit()
 
 

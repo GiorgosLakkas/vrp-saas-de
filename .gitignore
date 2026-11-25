@@ -14,3 +14,6 @@ __pycache__/
 # Beta storage (PII) and large OSRM datasets
 /data/routepilot.db*
 /osrm-data/
+
+# Locally built browser assets
+/app/static/vendor/

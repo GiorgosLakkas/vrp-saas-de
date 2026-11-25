@@ -12,11 +12,14 @@ import secrets
 import time
 from dataclasses import dataclass
 from uuid import uuid4
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from app.services.storage import connect
 
 ROLES = ("admin", "dispatcher", "viewer")
+SESSION_COOKIE = 'routepilot_session'
+SESSION_SECONDS = 8 * 3600
 
 
 @dataclass(frozen=True)
@@ -84,13 +87,74 @@ def authenticate(token):
     return Principal(row["organization_id"], row["id"], row["role"]) if row else None
 
 
+def browser_origin():
+    origin = os.environ.get("ROUTEPILOT_PUBLIC_ORIGIN", "http://localhost:8000").strip()
+    parsed = urlsplit(origin)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or
+            parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment):
+        raise RuntimeError("Invalid ROUTEPILOT_PUBLIC_ORIGIN (scheme and host only)")
+    if parsed.scheme == "http" and parsed.hostname not in ("localhost", "127.0.0.1", "::1"):
+        raise RuntimeError("Browser authentication requires HTTPS outside loopback")
+    return origin
+
+
+def require_origin(request: Request):
+    # Cookie-authenticated writes and credential exchange require an exact,
+    # operator-configured origin, independent of untrusted Host headers.
+    if request.headers.get("Origin") != browser_origin():
+        raise HTTPException(403, "Browser origin rejected")
+
+
+def create_session(token):
+    if not token.startswith("rp_") or len(token) != 46 or not token.isascii():
+        return None
+    now = int(time.time())
+    with connect() as db:
+        row = db.execute("SELECT id,expires_at FROM access_keys WHERE token_digest=? AND revoked=0 AND expires_at>?",
+                         (digest(token), now)).fetchone()
+        if row is None:
+            return None
+        session = "rs_" + secrets.token_urlsafe(32)
+        expires = min(row["expires_at"], now + SESSION_SECONDS)
+        db.execute("DELETE FROM browser_sessions WHERE expires_at<=?", (now,))
+        db.execute("INSERT INTO browser_sessions(token_digest,key_id,expires_at) VALUES (?,?,?)",
+                   (digest(session), row["id"], expires))
+    return session, expires - now
+
+
+def session_actor(token):
+    if not token.startswith("rs_") or len(token) != 46 or not token.isascii():
+        return None
+    now = int(time.time())
+    with connect() as db:
+        row = db.execute("""
+            SELECT a.id,a.organization_id,a.role FROM browser_sessions s
+            JOIN access_keys k ON s.key_id=k.id
+            JOIN accounts a ON k.account_id=a.id
+            WHERE s.token_digest=? AND s.expires_at>? AND k.expires_at>? AND k.revoked=0
+        """, (digest(token), now, now)).fetchone()
+    return Principal(row["organization_id"], row["id"], row["role"]) if row else None
+
+
+def end_session(token):
+    if token.startswith("rs_") and len(token) == 46 and token.isascii():
+        with connect() as db:
+            db.execute("DELETE FROM browser_sessions WHERE token_digest=?", (digest(token),))
+
+
 def principal(request: Request) -> Principal:
     # Legacy local mode can only see explicitly unowned data; it never grants
     # access to any organization, even if a token is supplied.
     if not enabled():
         return Principal(None, None, "admin")
-    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    actor = authenticate(token) if scheme.lower() == "bearer" else None
+    authorization = request.headers.get("Authorization")
+    if authorization is not None:
+        scheme, _, token = authorization.partition(" ")
+        actor = authenticate(token) if scheme.lower() == "bearer" else None
+    else:
+        actor = session_actor(request.cookies.get(SESSION_COOKIE, ""))
+        if actor is not None and request.method not in ("GET", "HEAD", "OPTIONS"):
+            require_origin(request)
     if actor is None:
         raise HTTPException(401, "Authentication required", headers={"WWW-Authenticate": "Bearer"})
     if request.method not in ("GET", "HEAD", "OPTIONS") and actor.role == "viewer":
