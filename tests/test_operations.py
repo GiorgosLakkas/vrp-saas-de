@@ -18,6 +18,13 @@ def local(monkeypatch,tmp_path):
     return tmp_path
 
 
+def test_readonly_schema_probe(local):
+    assert not operations.database_ready()
+    db.initialize_database()
+    assert operations.database_ready()
+    assert operations.database_ready()
+
+
 def test_readiness_and_metrics(local,monkeypatch,caplog):
     assert not operations.database_ready()
     assert not (local/"source.db").exists()
