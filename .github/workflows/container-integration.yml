@@ -1,0 +1,50 @@
+name: RoutePilot container integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  container-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: routepilot-integration
+      OSRM_IMAGE: ghcr.io/project-osrm/osrm-backend:latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install HTTP test client
+        run: pip install 'httpx>=0.27,<1'
+      - name: Prepare fictional road graph with real OSRM
+        run: |
+          mkdir -p osrm-data
+          python tests/integration/generate_osrm_fixture.py osrm-data/routepilot.osm
+          docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-extract -p /opt/car.lua /data/routepilot.osm
+          docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-partition /data/routepilot.osrm
+          docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-customize /data/routepilot.osrm
+      - name: Build and start disposable stack
+        run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing up -d --build
+      - name: Verify HTTP, authentication, persistence and road routing
+        run: python tests/integration/http_smoke.py
+      - name: Verify real worker lifecycle and cancellation inside container
+        run: |
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing cp tests/test_solver_worker.py api:/tmp/test_solver_worker.py
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing exec -T api python -m pytest -q /tmp/test_solver_worker.py -k 'supervisor or cancel_kills'
+      - name: Upload synthetic timing report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-http-smoke
+          path: reports/sprint11e/http-smoke.json
+          if-no-files-found: ignore
+      - name: Container diagnostics on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing logs --tail=100
+      - name: Remove disposable containers and volumes
+        if: always()
+        run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing down -v --remove-orphans
