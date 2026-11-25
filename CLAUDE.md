@@ -553,3 +553,32 @@ Keep this separation strict:
   login, local map library, cookie properties, CSV upload, async solve,
   translation and logout. Tile network blocked in automated browser smoke.
   CI must pass before merge. No paid infrastructure.
+
+
+### Sprint 12B — company administration
+
+- Schema v4 preserves existing accounts as active and adds company audit
+  events. Both bearer and browser session authentication reject disabled
+  accounts. Role changes take effect on subsequent requests.
+- Company administrators (authenticated, active, tenant-scoped) manage only
+  dispatchers/viewers in their own company. The operator provisions and
+  recovers administrator accounts; company APIs never modify admins, create
+  organizations, elevate users to admin, or operate in unowned local mode.
+- Create member + initial access key is atomic. Issue additional expiring keys
+  (1–90 days), revoke individual keys, change dispatcher/viewer role, disable
+  member and revoke all keys. No reactivation or destructive account deletion.
+  Company API limits: 100 accounts (including disabled), five active keys per
+  member; trusted operator CLI is outside those limits.
+- Mutations and audit records share a transaction. SQLite BEGIN IMMEDIATE
+  and a PostgreSQL advisory lock serialize admin mutations across processes.
+  The audit endpoint returns the latest 100 events; no key material is
+  included. This is an application audit trail, not tamper-proof compliance
+  logging; operator CLI operations are not covered.
+- Bilingual team dialog is available only to authenticated admins. New key
+  displayed once, never stored in localStorage; clear on dialog close or
+  subsequent action. Exact-origin checks for cookie writes and no-store
+  API responses retained. No email invitations or password recovery.
+- Existing admitted jobs may finish after credential revocation, role
+  change or disable; subsequent requests reflect current account state.
+  CI includes role, tenant, CSRF, revocation, cross-backend and Chromium
+  team-management tests. Public deployment remains gated.
