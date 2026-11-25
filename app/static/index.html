@@ -395,7 +395,7 @@ const browserWords={
 function browserWord(key){return browserWords[lang][key]||key}
 function renderWorkspace(){
  $('signOut').hidden=!workspace.authenticated;$('signOut').textContent=browserWord('signOut');
- $('workspaceRole').hidden=!workspace.authenticated;$('workspaceRole').textContent=browserWord(workspace.role);
+ $('workspaceRole').hidden=!workspace.authenticated;$('workspaceRole').textContent=[workspace.organization_name,browserWord(workspace.role)].filter(Boolean).join(' · ');
  if(workspace.role==='viewer'){['optimize','saveProfile','deleteProfile','csvFile','addVehicle'].forEach(id=>$(id).disabled=true)}
 }
 function renderJob(){
