@@ -1,0 +1,54 @@
+name: RoutePilot production acceptance
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  production-https:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COMPOSE_PROJECT_NAME: routepilot-beta-acceptance
+      OSRM_IMAGE: ghcr.io/project-osrm/osrm-backend:latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install HTTP and Chromium test clients
+        run: |
+          pip install 'httpx>=0.27,<1' 'playwright>=1.50,<2'
+          python -m playwright install --with-deps chromium
+      - name: Generate disposable TLS certificate and local name
+        run: |
+          bash tests/integration/create_tls_fixture.sh
+          echo '127.0.0.1 routepilot.test' | sudo tee -a /etc/hosts
+      - name: Prepare fictional OSRM graph
+        run: |
+          mkdir -p osrm-data
+          python tests/integration/generate_osrm_fixture.py osrm-data/routepilot.osm
+          docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-extract -p /opt/car.lua /data/routepilot.osm
+          docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-partition /data/routepilot.osrm
+          docker run --rm -v "$PWD/osrm-data:/data" "$OSRM_IMAGE" osrm-customize /data/routepilot.osrm
+      - name: Start production-mode disposable stack
+        run: |
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing config --format json | python -c 'import sys,json; sys.path.insert(0,"tests/integration"); from production_network import verify_config; verify_config(json.load(sys.stdin))'
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing up -d --build --wait --wait-timeout 240
+      - name: Production TLS, browser and security acceptance
+        run: python tests/integration/production_acceptance.py
+      - name: Publish non-sensitive acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-acceptance
+          path: reports/sprint13e/production-acceptance.json
+          if-no-files-found: warn
+      - name: Diagnostics on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing logs --tail=80
+      - name: Remove disposable stack and certificate
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml -f tests/integration/compose.yml -f tests/integration/production-compose.yml --profile routing down -v --remove-orphans
+          rm -rf tests/integration/.tls-fixture

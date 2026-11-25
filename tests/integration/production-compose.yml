@@ -1,0 +1,35 @@
+# Test-only production-mode overlay. Never deploy the fixture certificates or DB.
+services:
+  api:
+    ports: !reset []
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "172.29.93.10", "--no-access-log"]
+    environment:
+      ROUTEPILOT_DEPLOYMENT_MODE: production
+      ROUTEPILOT_PUBLIC_ORIGIN: https://routepilot.test:8443
+      ROUTEPILOT_AUTH_MODE: required
+      ROUTEPILOT_WORKER_MODE: isolated
+      ROUTEPILOT_JOB_STORE: durable
+      CORS_ALLOWED_ORIGINS: ""
+      PHOTON_BASE_URL: http://127.0.0.1:9/
+  osrm:
+    ports: !reset []
+  proxy:
+    image: nginx:1.28-alpine
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./tests/integration/nginx-test.conf:/etc/nginx/nginx.conf:ro
+      - ./tests/integration/.tls-fixture:/etc/nginx/tls:ro
+    networks:
+      default:
+        ipv4_address: 172.29.93.10
+    depends_on:
+      api:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.93.0/24

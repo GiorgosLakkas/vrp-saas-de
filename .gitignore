@@ -20,3 +20,6 @@ __pycache__/
 
 # Database archives must never be committed.
 /backups/
+
+# Never publish disposable test TLS private keys.
+tests/integration/.tls-fixture/

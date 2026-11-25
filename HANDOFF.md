@@ -712,3 +712,15 @@ network/job load reports and Docker resource samples. No actual real-road
 capacity numbers yet. Do not derive an SLA, hardware specification or
 commercial fleet limit from the fictional smoke. Inspect actual reports
 before beta acceptance. No paid services or solver/schema changes.
+
+
+## Sprint 13E — private beta acceptance (pending CI)
+
+See docs/SPRINT13E.md. The new production HTTPS workflow runs a disposable
+Nginx proxy, real PostgreSQL, fictional OSRM graph and full Chromium
+customer journey in production mode. Only the proxy is published to loopback.
+The acceptance report covers synthetic checks, not actual customer sign-off.
+Review all checks before merging. The real Bavaria workflow has not run;
+hardware limits, longer soak, public deployment, recovery/monitoring and
+data protection sign-offs remain required before customer onboarding.
+No paid services, schema changes or solver changes.
