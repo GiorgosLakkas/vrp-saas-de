@@ -1,0 +1,133 @@
+"""Database compatibility, legacy adoption and transactional storage contracts."""
+from concurrent.futures import ThreadPoolExecutor
+import os
+import sqlite3
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import uuid4
+
+import pytest
+
+from app import db
+from app.services import storage
+
+
+@pytest.fixture
+def sqlite_path(monkeypatch, tmp_path):
+    monkeypatch.delenv("ROUTEPILOT_DATABASE_URL", raising=False)
+    path = tmp_path / "test.db"
+    monkeypatch.setenv("DATABASE_PATH", str(path))
+    return path
+
+
+def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
+    with sqlite3.connect(sqlite_path) as conn:
+        conn.executescript("""
+            CREATE TABLE fleet_profiles (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL, depot_json TEXT NOT NULL,
+              vehicles_json TEXT NOT NULL, solver_config_json TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE optimization_runs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              created_at TEXT NOT NULL, scenario_name TEXT NOT NULL,
+              order_count INTEGER NOT NULL, initial_distance_km REAL NOT NULL,
+              optimized_distance_km REAL NOT NULL, savings_percent REAL NOT NULL,
+              feasible INTEGER NOT NULL, request_json TEXT NOT NULL,
+              response_json TEXT NOT NULL
+            );
+            INSERT INTO fleet_profiles VALUES
+              (17,'München','{}','[]','{}','2026-01-01');
+            INSERT INTO optimization_runs VALUES
+              (31,'2026-01-01','Original',1,10,8,20,1,
+               '{"orders":[{"id":"A"}]}','{"routes":[]}');
+        """)
+    db.initialize_database()
+    db.initialize_database()
+    assert db.list_profiles()[0]["id"] == 17
+    assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
+    assert db.add_profile("New", {}, [], {})["id"] > 17
+    with sqlite3.connect(sqlite_path) as conn:
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,)]
+
+
+def test_newer_schema_rejected(sqlite_path):
+    db.initialize_database()
+    with sqlite3.connect(sqlite_path) as conn:
+        conn.execute("INSERT INTO routepilot_schema_migrations VALUES (99)")
+    with pytest.raises(RuntimeError, match="schema version"):
+        db.list_profiles()
+
+
+def test_incompatible_legacy_schema_not_stamped(sqlite_path):
+    with sqlite3.connect(sqlite_path) as conn:
+        conn.execute("CREATE TABLE fleet_profiles (id INTEGER PRIMARY KEY)")
+    with pytest.raises(sqlite3.OperationalError):
+        db.initialize_database()
+    with sqlite3.connect(sqlite_path) as conn:
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name='routepilot_schema_migrations'").fetchone() is None
+
+
+def test_invalid_database_url_never_falls_back(monkeypatch, sqlite_path):
+    monkeypatch.setenv("ROUTEPILOT_DATABASE_URL", "sqlite:///wrong")
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        db.initialize_database()
+    assert not sqlite_path.exists()
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def backend(request, monkeypatch, tmp_path):
+    if request.param == "sqlite":
+        monkeypatch.delenv("ROUTEPILOT_DATABASE_URL", raising=False)
+        monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "contract.db"))
+        yield
+        return
+    url = os.environ.get("ROUTEPILOT_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("Set ROUTEPILOT_TEST_POSTGRES_URL to a disposable PostgreSQL database")
+    import psycopg
+    from psycopg import sql
+    # Unique test schema: never drop shared or application tables.
+    schema = "routepilot_test_" + uuid4().hex
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+        parts = urlsplit(url)
+        params = [(key, value) for key, value in parse_qsl(parts.query) if key != "options"]
+        params.append(("options", "-csearch_path=" + schema))
+        scoped = urlunsplit(parts._replace(query=urlencode(params)))
+        monkeypatch.setenv("ROUTEPILOT_DATABASE_URL", scoped)
+        try:
+            yield
+        finally:
+            admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+def test_cross_backend_crud_retention_and_concurrent_writes(backend):
+    # Concurrent initialization on an empty schema is part of the contract.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda _: db.initialize_database(), range(4)))
+    item = db.add_profile("München", {"name": "Depot"}, [{"id": "V"}], {"limit": 5})
+    assert db.list_profiles() == [item]
+    assert db.remove_profile(item["id"])
+    assert not db.remove_profile(item["id"])
+    request = {"orders": [{"id": "A"}]}
+    result = {"initial_distance_km": 10.125, "optimized_distance_km": 7.125,
+              "savings_percent": 30.0, "feasible": True, "routes": []}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        ids = list(pool.map(lambda n: db.add_run(str(n), request, result), range(30)))
+    assert len(set(ids)) == 30
+    summaries = db.list_runs()
+    assert [row["id"] for row in summaries] == sorted(ids, reverse=True)[:25]
+    assert db.get_run(max(ids))["response"] == result
+    assert db.get_run(min(ids)) is None
+
+
+def test_transaction_rolls_back_on_exception(backend):
+    with pytest.raises(RuntimeError, match="abort"):
+        with storage.connect() as conn:
+            conn.insert_id(
+                "INSERT INTO fleet_profiles (name,depot_json,vehicles_json,solver_config_json,created_at) VALUES (?,?,?,?,?)",
+                ("rollback", "{}", "[]", "{}", "2026-01-01"),
+            )
+            raise RuntimeError("abort")
+    assert db.list_profiles() == []

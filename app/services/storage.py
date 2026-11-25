@@ -1,0 +1,128 @@
+"""Database connections and ordered schema migrations, independent of HTTP/solver.
+
+SQLite remains the default. PostgreSQL is selected only by an explicit
+ROUTEPILOT_DATABASE_URL. Never silently fall back when PostgreSQL fails.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
+SCHEMA_VERSION = 1
+MIGRATION_LOCK = 11601101
+RUN_HISTORY_LOCK = 11601102
+
+
+def database_path() -> Path:
+    return Path(os.environ.get("DATABASE_PATH") or DEFAULT_DATABASE_PATH).expanduser()
+
+
+def database_url() -> str:
+    url = os.environ.get("ROUTEPILOT_DATABASE_URL", "").strip()
+    if url and urlsplit(url).scheme not in ("postgresql", "postgres"):
+        raise ValueError("ROUTEPILOT_DATABASE_URL must be a PostgreSQL URL")
+    return url
+
+
+class Connection:
+    def __init__(self, raw, postgres: bool):
+        self.raw = raw
+        self.postgres = postgres
+
+    def execute(self, sql, params=()):
+        # Only constant, internal repository SQL uses qmark placeholders.
+        if self.postgres:
+            sql = sql.replace("?", "%s")
+        return self.raw.execute(sql, params)
+
+    def insert_id(self, sql, params):
+        if self.postgres:
+            return int(self.execute(sql + " RETURNING id", params).fetchone()["id"])
+        return int(self.execute(sql, params).lastrowid)
+
+    def serialize_run_history(self):
+        if self.postgres:
+            self.execute("SELECT pg_advisory_xact_lock(?)", (RUN_HISTORY_LOCK,))
+
+
+def _migrate(db):
+    # Migration DDL and version recording are a single transaction. Lock
+    # concurrent initializers across local SQLite or PostgreSQL connections.
+    if db.postgres:
+        db.execute("SELECT pg_advisory_xact_lock(?)", (MIGRATION_LOCK,))
+    else:
+        db.execute("BEGIN IMMEDIATE")
+    db.execute("""
+        CREATE TABLE IF NOT EXISTS routepilot_schema_migrations (
+            version INTEGER PRIMARY KEY
+        )
+    """)
+    versions = [row["version"] for row in db.execute(
+        "SELECT version FROM routepilot_schema_migrations ORDER BY version"
+    ).fetchall()]
+    if versions not in ([], list(range(1, SCHEMA_VERSION + 1))):
+        raise RuntimeError("Unsupported RoutePilot database schema version")
+    if not versions:
+        # Existing pre-versioned SQLite files already contain these tables.
+        # CREATE IF NOT EXISTS adopts them without rewriting IDs or snapshots.
+        pk = "BIGSERIAL PRIMARY KEY" if db.postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        numeric = "DOUBLE PRECISION" if db.postgres else "REAL"
+        db.execute(f"""
+            CREATE TABLE IF NOT EXISTS fleet_profiles (
+                id {pk},
+                name TEXT NOT NULL,
+                depot_json TEXT NOT NULL,
+                vehicles_json TEXT NOT NULL,
+                solver_config_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        db.execute(f"""
+            CREATE TABLE IF NOT EXISTS optimization_runs (
+                id {pk},
+                created_at TEXT NOT NULL,
+                scenario_name TEXT NOT NULL,
+                order_count INTEGER NOT NULL,
+                initial_distance_km {numeric} NOT NULL,
+                optimized_distance_km {numeric} NOT NULL,
+                savings_percent {numeric} NOT NULL,
+                feasible INTEGER NOT NULL,
+                request_json TEXT NOT NULL,
+                response_json TEXT NOT NULL
+            )
+        """)
+        # Fail rather than stamping an incompatible pre-existing schema.
+        db.execute("SELECT id,name,depot_json,vehicles_json,solver_config_json,created_at FROM fleet_profiles WHERE 1=0")
+        db.execute("SELECT id,created_at,scenario_name,order_count,initial_distance_km,optimized_distance_km,savings_percent,feasible,request_json,response_json FROM optimization_runs WHERE 1=0")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (1,))
+    db.raw.commit()
+
+
+@contextmanager
+def connect():
+    url = database_url()
+    if url:
+        import psycopg
+        from psycopg.rows import dict_row
+        raw = psycopg.connect(url, row_factory=dict_row, connect_timeout=5)
+    else:
+        path = database_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = sqlite3.connect(str(path), timeout=10)
+        raw.row_factory = sqlite3.Row
+    db = Connection(raw, bool(url))
+    try:
+        if not url:
+            db.execute("PRAGMA busy_timeout=10000")
+        _migrate(db)
+        yield db
+        raw.commit()
+    except BaseException:
+        raw.rollback()
+        raise
+    finally:
+        raw.close()

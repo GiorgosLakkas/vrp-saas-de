@@ -520,3 +520,30 @@ The internal algorithm still uses soft budgets; issue #12 should remain open
 until isolated behavior and internal overruns are independently validated.
 Do not equate this with an end-to-end SLA, OS resource sandbox, or full
 production readiness. Sprint 11B still needs job lifecycle and queueing.
+
+
+## Sprint 11C — versioned database foundation (pending CI)
+
+Default operation still uses SQLite, with no database server required.
+Existing unversioned SQLite installations are adopted into schema version 1
+on first access, retaining their profile IDs, route history and JSON payloads.
+Back up the existing database before deploying the upgrade.
+
+Optional PostgreSQL (a server/database must already exist):
+```bash
+pip install -r requirements.txt
+export ROUTEPILOT_DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/DATABASE'
+uvicorn app.main:app
+```
+Use real credentials only in local environment or secret storage. Unset the
+URL for SQLite. There is no automatic data transfer between backends.
+
+```bash
+python -m pytest tests/test_storage_backends.py -v
+# Set ROUTEPILOT_TEST_POSTGRES_URL to a disposable PostgreSQL database
+# to run the real PostgreSQL cases as well.
+```
+CI has a separate PostgreSQL 16 service job. The storage contract keeps
+25 runs globally, uses short-lived connections, and has no tenant ownership
+yet. Persistent job tracking, production migration/data transfer, pooling,
+backup/restore and authentication remain separate future work.
