@@ -48,7 +48,7 @@ def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
     assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
     assert db.add_profile("New", {}, [], {})["id"] > 17
     with sqlite3.connect(sqlite_path) as conn:
-        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,)]
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,)]
 
 
 def test_newer_schema_rejected(sqlite_path):
