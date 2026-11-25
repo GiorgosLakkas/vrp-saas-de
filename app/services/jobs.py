@@ -45,12 +45,15 @@ class JobManager:
     deadlines. Queue wait is separate from the solve budget.
     """
 
-    def __init__(self, max_running=1, max_queued=8, max_finished=32):
+    def __init__(self, max_running=1, max_queued=8, max_finished=32, max_per_organization=None):
         if min(max_running, max_queued, max_finished) < 1:
             raise ValueError("Job limits must be positive")
         self.max_running = max_running
         self.max_queued = max_queued
         self.max_finished = max_finished
+        if max_per_organization is not None and max_per_organization < 1:
+            raise ValueError('Company job limit must be positive')
+        self.max_per_organization = max_per_organization
         self.jobs: OrderedDict[str, Job] = OrderedDict()
         self.pending = OrderedDict()
         self.active = set()
@@ -61,6 +64,10 @@ class JobManager:
         if self.closed or len(self.pending) >= self.max_queued:
             raise HTTPException(503, "Optimization job queue is full or unavailable",
                                 headers={"Retry-After": "1"})
+        if self.max_per_organization is not None:
+            outstanding = sum(j.organization_id == organization_id and j.status not in TERMINAL for j in self.jobs.values())
+            if outstanding >= self.max_per_organization:
+                raise HTTPException(429, 'Company outstanding job limit reached', headers={'Retry-After': '5'})
         job = Job(uuid4().hex, now(), organization_id=organization_id)
         self.jobs[job.id] = job
         self.pending[job.id] = (execute, persist)
