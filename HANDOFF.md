@@ -657,3 +657,19 @@ Search filters the saved plans and the existing recent optimization history.
 The per-company draft cap is 100. This milestone does not implement an
 independent order book, delivery tracking, draft revision history, autosave
 or longer history retention. CI must pass before merge.
+
+
+## Sprint 12D — business insights and onboarding (pending CI)
+
+Open Business insights / Kennzahlen in the dashboard. The panel summarizes
+up to 25 recent retained calculations and separates road-matrix comparisons
+from offline estimates. Its checklist reflects current orders/fleet and
+saved activity. Enter your own variable EUR/km and repetitions per month
+to show a modeled distance-cost difference for the current comparable plan.
+Blank or invalid assumptions, partial/infeasible plans and manually
+evaluated routes show no cost projection. Assumptions reset on reload.
+The initial solution is the solver's reference, not actual previous
+driver mileage; repeated runs are not unique deliveries. These numbers
+are not verified financial savings, labor savings or net ROI.
+No migration is needed for this milestone. Verify all CI workflows before
+merge; Sprint 13 remains production hardening and private beta deployment.
