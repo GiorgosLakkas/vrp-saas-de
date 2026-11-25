@@ -24,6 +24,7 @@ from pathlib import Path
 
 from app.api.routes import router
 from app.api.company import router as company_router
+from app.api.planning import router as planning_router
 from app.services.jobs import JobManager
 from app.services import auth, storage
 from app.services.solver_worker import isolated_enabled
@@ -98,6 +99,7 @@ async def add_security_headers(request: Request, call_next):
 
 app.include_router(router)
 app.include_router(company_router)
+app.include_router(planning_router)
 STATIC = Path(__file__).parent / "static"
 app.mount("/assets", StaticFiles(directory=STATIC / "vendor", check_dir=False), name="assets")
 

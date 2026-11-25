@@ -48,7 +48,7 @@ def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
     assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
     assert db.add_profile("New", {}, [], {})["id"] > 17
     with sqlite3.connect(sqlite_path) as conn:
-        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,), (4,)]
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,), (4,), (5,)]
 
 
 def test_newer_schema_rejected(sqlite_path):
@@ -213,3 +213,29 @@ def test_company_administration_cross_backend(backend):
     assert len(company.list_audit(actor)) == 7
     assert company.list_audit(outsider) == []
     assert all("token" not in key for m in company.list_members(actor) for key in m["keys"])
+
+
+def test_planning_drafts_cross_backend_and_concurrent_revision(backend):
+    from app.services import auth, planning
+    from fastapi import HTTPException
+    org = auth.create_organization("Planning A")
+    other = auth.create_organization("Planning B")
+    draft = {"depot": {"lat": 48.135, "lon": 11.582}, "vehicles": [], "orders": []}
+    item = planning.create_scenario(org, "Plan", draft)
+    assert planning.get_scenario(org, item["id"])["scenario"] == draft
+    assert planning.list_scenarios(other) == []
+    assert planning.list_scenarios(None) == []
+
+    def update(n):
+        try:
+            return planning.update_scenario(org, item["id"], 1, str(n), draft)["revision"]
+        except HTTPException as exc:
+            return exc.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(update, range(2))) == [2, 409]
+    with pytest.raises(HTTPException) as exc:
+        planning.delete_scenario(other, item["id"], 2)
+    assert exc.value.status_code == 404
+    planning.delete_scenario(org, item["id"], 2)
+    assert planning.list_scenarios(org) == []

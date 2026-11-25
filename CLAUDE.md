@@ -582,3 +582,31 @@ Keep this separation strict:
   change or disable; subsequent requests reflect current account state.
   CI includes role, tenant, CSRF, revocation, cross-backend and Chromium
   team-management tests. Public deployment remains gated.
+
+
+### Sprint 12C — persistent planning drafts and order editing
+
+- Schema v5 adds planning_scenarios; each record owns a complete draft
+  snapshot (depot, vehicles, orders, solver config) and a monotonically
+  increasing revision. Existing fleet profiles and run history are unchanged.
+- /api/v1/scenarios supports list, detail, create, POST update and DELETE
+  with expected revision; owner is derived from the authenticated account
+  (NULL only in trusted local mode). Cross-company lookups return 404,
+  viewer writes 403 and stale revisions 409. SQLite immediate transactions
+  and PostgreSQL advisory locks serialize mutations and quota checks.
+  Maximum 100 saved drafts per scope; no automatic deletion.
+- Draft validation reuses Depot, Vehicle, Order and SolverConfigIn schemas;
+  allows zero vehicles/orders and excess demand so users can save incomplete
+  work. OptimizationRequest remains strict; drafts do not certify feasibility.
+  No optimization result is stored in a draft; results remain in run history.
+- Dashboard saved plans dialog supports save as new, explicit update,
+  reopening, searching and deletion; replacing current scenario asks for
+  confirmation. Editing individual orders supports IDs, coordinates, demand,
+  service time, time windows and priority. Time windows remain relative to
+  planning start. Changes require reoptimization and clear route results.
+  Fleet profiles remain reusable; each draft captures its own fleet snapshot.
+- History search filters the existing recent 25 runs; no expanded retention.
+  No autosave, independent address-book/order database, dispatch tracking,
+  historical draft versions or real-time collaborative editing.
+- Added API, cross-backend concurrent revision and actual Chromium
+  persistence/editing tests. No solver or paid infrastructure changes.
