@@ -691,3 +691,13 @@ automatic retry, submission idempotency or HA guarantee. A storage error
 stops the dispatcher until restart. Review job_supervisor_ready on /health.
 The container integration now verifies durable jobs using real PostgreSQL
 and OSRM. No paid services or solver changes. Merge only after CI passes.
+
+
+## Sprint 13C — operational reliability (pending CI)
+
+See docs/SPRINT13C.md for liveness/readiness, private process metrics,
+bounded logs, SQLite/PostgreSQL backup and fresh-target recovery, plus
+explicit Compose release preflight. No schema changes. Native PostgreSQL
+restore is tested against disposable databases in CI. Production alerting,
+encrypted off-site scheduled backups, recovery targets, real TLS deployment
+and operator acceptance remain outstanding. Merge only after CI passes.
