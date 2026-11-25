@@ -13,6 +13,12 @@ This file is binding. Any code generated or edited in this repo, by Claude
 or otherwise, must follow the rules below. If a request conflicts with
 these rules, flag the conflict instead of silently violating a rule.
 
+## Production security
+
+Sprint 13A production-mode configuration, admission limits, proxy trust and
+security boundaries are documented in docs/SPRINT13A.md. Development mode
+is trusted local use only; production-mode checks are not a deployment certification.
+
 ## Architectural Rules (strict, non-negotiable)
 
 ### 1. Clean-Room & Licensing
