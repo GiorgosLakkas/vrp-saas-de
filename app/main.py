@@ -17,6 +17,7 @@ import re
 
 import httpx
 from contextlib import asynccontextmanager
+from functools import lru_cache
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -62,7 +63,7 @@ async def lifespan(app: FastAPI):
         app.state.solver_ready = True
     except Exception:  # pragma: no cover - startup must not be fatal
         logger.exception("solver warm-up failed; first request will pay JIT cost")
-    manager = JobManager()
+    manager = JobManager(max_per_organization=3 if security.production() else None)
     app.state.optimization_jobs = manager
     try:
         yield
@@ -96,6 +97,7 @@ async def sanitized_validation(request: Request, exc: RequestValidationError):
     return await request_validation_exception_handler(request, exc)
 
 
+@lru_cache(maxsize=1)
 def production_script_policy():
     hashes = []
     for name in ("index.html", "login.html"):
