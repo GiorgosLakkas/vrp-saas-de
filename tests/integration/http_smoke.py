@@ -123,14 +123,15 @@ async def check(base):
         valid(snapshot["result"])
         async_elapsed = time.perf_counter() - started
         assert len((await client.get("/api/v1/runs", headers=ha)).json()) == 5
-        # Durable history survives API restart; the intentionally in-memory
-        # job ID does not. A fresh connection avoids stale keep-alive sockets.
+        # Both history and the completed job survive API restart.
         subprocess.run([*COMPOSE, "restart", "api"], check=True, timeout=90,
                        capture_output=True)
         async with httpx.AsyncClient(base_url=base, timeout=65) as restarted:
             await ready(restarted)
             assert len((await restarted.get("/api/v1/runs", headers=ha)).json()) == 5
-            assert (await restarted.get(url, headers=ha)).status_code == 404
+            assert (await restarted.get(url, headers=ha)).json() == snapshot
+            assert (await restarted.get(url, headers=hb)).status_code == 404
+            assert any(j["id"] == snapshot["id"] for j in (await restarted.get("/api/v1/optimization-jobs", headers=ha)).json())
             assert (await restarted.get("/api/v1/runs", headers=hb)).json() == []
         operator("revoke-key", key_a)
         async with httpx.AsyncClient(base_url=base, timeout=10) as restarted:
@@ -149,7 +150,7 @@ async def check(base):
             "exhausted_budget_status": failure.status_code,
             "tenant_and_role_checks": "passed",
             "revocation_check": "passed",
-            "restart_history_and_ephemeral_job_check": "passed",
+            "restart_history_and_durable_job_check": "passed",
             "limitations": "Tiny fictional graph, four sync requests, no capacity/SLA claim; exhausted budget is a pre-execution rejection, not an active worker kill.",
         }
 
