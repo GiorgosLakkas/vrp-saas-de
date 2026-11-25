@@ -131,3 +131,41 @@ def test_transaction_rolls_back_on_exception(backend):
             )
             raise RuntimeError("abort")
     assert db.list_profiles() == []
+
+
+def test_organization_scope_and_credentials_cross_backend(backend):
+    from app.services.auth import (
+        create_organization, create_account, issue_key, authenticate, revoke_key,
+    )
+    a = create_organization("A")
+    b = create_organization("B")
+    account = create_account(a, "Dispatcher", "dispatcher")
+    key_id, token = issue_key(account)
+    actor = authenticate(token)
+    assert actor.organization_id == a
+    assert actor.account_id == account
+    assert actor.role == "dispatcher"
+    with storage.connect() as conn:
+        row = conn.execute("SELECT token_digest FROM access_keys WHERE id=?", (key_id,)).fetchone()
+        assert row["token_digest"] != token
+    legacy = db.add_profile("Legacy", {}, [], {})
+    pa = db.add_profile("A", {}, [], {}, organization_id=a)
+    pb = db.add_profile("B", {}, [], {}, organization_id=b)
+    assert db.list_profiles() == [legacy]
+    assert db.list_profiles(a) == [pa]
+    assert db.list_profiles(b) == [pb]
+    assert not db.remove_profile(pa["id"], b)
+    assert not db.remove_profile(pa["id"])
+    request = {"orders": [{"id": "A"}]}
+    response = {"initial_distance_km": 10, "optimized_distance_km": 8,
+                "savings_percent": 20, "feasible": True, "routes": []}
+    rb = db.add_run("B", request, response, organization_id=b)
+    for i in range(26):
+        db.add_run(str(i), request, response, organization_id=a)
+    assert len(db.list_runs(a)) == 25
+    assert len(db.list_runs(b)) == 1
+    assert db.get_run(rb, a) is None
+    assert db.get_run(rb) is None
+    assert db.get_run(rb, b)["response"] == response
+    assert revoke_key(key_id)
+    assert authenticate(token) is None
