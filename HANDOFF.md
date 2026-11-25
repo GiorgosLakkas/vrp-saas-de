@@ -573,3 +573,31 @@ The existing dashboard is for local mode; do not place keys into browser
 storage or expose them to third-party scripts. The job queue is still
 single-process and in-memory. Run the regression suite and PostgreSQL
 integration checks before merging.
+
+
+## Sprint 11E — deployment integration (pending CI)
+
+The container integration workflow builds the API image, generates a tiny
+fictional OSM graph and runs actual OSRM, PostgreSQL and Uvicorn containers.
+It checks authenticated HTTP optimization, two simultaneous sync requests,
+job result polling, tenant isolation, exhausted budget handling, persistence
+across an API restart, credential revocation and worker lifecycle tests.
+The workflow publishes a synthetic HTTP timing report. It is not a load
+capacity guarantee, real German map accuracy test or production security audit.
+
+For the real local Bavaria graph, after backing up any existing graph and
+ensuring adequate RAM/disk:
+```bash
+bash scripts/setup_osrm.sh oberbayern
+OSRM_BASE_URL=http://osrm:5000 docker compose --profile routing up -d --build
+OSRM_BASE_URL=http://localhost:5000 python -m pytest tests/test_live_osrm.py -v
+```
+The real graph test remains a separate explicit gate. Pin OSRM_IMAGE to a
+tested version before a deployment. Stop routing before rebuilding its graph.
+The test-only Compose overlay is for a fresh disposable project and must
+never be run against customer data; CI tears down volumes.
+
+Sprint 11 is implementation-complete only after the pull request passes all
+CI checks and merges. Public beta still needs browser login/session handling,
+customer workflows, durable jobs, deployment security, real map validation,
+backup/restore and sustained load testing.

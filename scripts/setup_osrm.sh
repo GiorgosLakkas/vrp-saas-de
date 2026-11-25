@@ -37,7 +37,7 @@ curl --fail --location --retry 3 --retry-delay 3 --continue-at - \
 [[ -s "${DATA_DIR}/${REGION}-latest.osm.pbf.part" ]] || {
   echo "Downloaded extract is empty" >&2; exit 1;
 }
-mv -f "${DATA_DIR}/routepilot.osm.pbf.part" "${DATA_DIR}/routepilot.osm.pbf"
+mv -f "${DATA_DIR}/${REGION}-latest.osm.pbf.part" "${DATA_DIR}/routepilot.osm.pbf"
 
 if [[ "${DOWNLOAD_ONLY}" == "--download-only" ]]; then
   echo "Download complete. Skipping Docker preprocessing."
@@ -46,7 +46,7 @@ fi
 command -v docker >/dev/null || { echo "Docker is required for preprocessing" >&2; exit 1; }
 docker compose version >/dev/null
 echo "Extracting and preprocessing OSRM graph (requires significant RAM/disk)..."
-rm -f "${DATA_DIR}"/routepilot.osrm*
+find "${DATA_DIR}" -maxdepth 1 -type f \( -name "routepilot.osrm" -o -name "routepilot.osrm.*" \) -delete
 docker compose --profile preprocess run --rm osrm-prepare
 [[ -s "${DATA_DIR}/routepilot.osrm" ]] || {
   echo "Preprocessing failed: no routepilot.osrm graph" >&2

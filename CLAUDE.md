@@ -494,3 +494,33 @@ Keep this separation strict:
 - Tests cover API authentication/roles, cross-company profile/history/job
   isolation, expiry, revocation and per-company history retention. Real
   PostgreSQL CI runs the storage isolation contracts. Solver unchanged.
+
+
+### Sprint 11E — container deployment and end-to-end integration
+
+- Fix OSRM download staging to rename the actual region-specific .part file;
+  preprocess and serve the same routepilot.osrm graph. Download-only does not
+  remove the existing graph. OSRM_IMAGE permits pinning a tested image;
+  existing default is latest, not a reproducible digest.
+- The container integration CI workflow builds the actual API image and runs
+  Docker Compose with an isolated worker, required authentication, PostgreSQL
+  16 and a real OSRM engine. The tiny generated OSM graph is fictional: it
+  checks routing plumbing, not German road coverage or accuracy.
+- The external HTTP smoke verifies readiness, matrix and geometry provenance
+  without fallback, assigned-order integrity, two concurrent sync calls,
+  exhausted-budget 504 and subsequent success, async jobs, 401/403, cross-
+  tenant 404, key revocation, no-store headers, and durable history across
+  an API container restart. Job IDs intentionally expire at restart.
+- Separately exercise the worker supervisor's actual child-process startup,
+  timeout, crash and cancellation tests in the API container. The HTTP
+  exhausted-budget case is a pre-execution rejection, not evidence of a
+  running optimizer being killed. No fault injection endpoint is exposed.
+- CI publishes synthetic wall-clock observations only; this is a smoke, not a
+  throughput benchmark or SLA. Real Bavaria OSRM still needs the optional
+  live graph test, and scale/concurrency, failure recovery under load,
+  durable jobs, TLS/reverse proxy, backup/restore, per-tenant quotas, browser
+  sessions, production secret handling and external security review remain
+  outstanding. Never test load against a public OSRM demo server.
+- Use disposable stack only: integration Compose includes test-only database
+  credentials and teardown deletes its volumes. Do not reuse a customer
+  project or database. No solver changes or additional paid services.
