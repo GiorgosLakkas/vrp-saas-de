@@ -404,3 +404,31 @@ Keep this separation strict:
 - Run tests/test_solver_worker.py plus the entire existing regression suite
   before merging. Keep the default thread mode until isolated-mode warm/cold
   and concurrent performance are measured on target infrastructure.
+
+
+### Sprint 11B — asynchronous optimization jobs (single-process beta)
+
+- With ROUTEPILOT_WORKER_MODE=isolated and normal FastAPI lifespan enabled,
+  POST /api/v1/optimization-jobs accepts the existing OptimizationRequest
+  and returns HTTP 202 with an opaque job ID and snapshot.
+- GET /api/v1/optimization-jobs/{job_id} polls status and returns the
+  existing OptimizationResponse as result on success. DELETE at the same
+  URL requests cancellation; finalizing (history write in progress) returns
+  HTTP 409. Terminal cancellation requests are idempotent.
+- States: queued, running, cancelling, finalizing, succeeded, failed,
+  cancelled. No invented progress percentage; timestamps are UTC.
+- One running job and eight queued jobs per API process, FIFO; saturation
+  returns 503 with Retry-After. Most recent 32 terminal job snapshots are
+  retained in memory. Expired IDs return 404. Queue wait is not solver time.
+- Jobs reuse the existing matrix, solver, route description and persistence
+  path. They force the isolated worker mode. Cancelled/failed executions
+  cannot enter the history-write phase; finalizing jobs drain at shutdown.
+  Successful results are saved in the existing SQLite run history.
+- Job IDs, pending work and polling results do not survive process restart.
+  The manager is not shared between Uvicorn processes and is not tenant
+  scoped. Only trusted local single-process installations are supported.
+  Synchronous optimize calls still share the two underlying worker slots;
+  contention can return 503. No distributed queue or guaranteed SLA.
+- Dashboard and synchronous endpoint remain unchanged. Do not expose job
+  endpoints publicly before authentication/authorization and tenant isolation.
+  No new dependencies or paid infrastructure.

@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse
 from pathlib import Path
 
 from app.api.routes import router
+from app.services.jobs import JobManager
 from app.solver.engine import warmup_solver
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,13 @@ async def lifespan(app: FastAPI):
         app.state.solver_ready = True
     except Exception:  # pragma: no cover - startup must not be fatal
         logger.exception("solver warm-up failed; first request will pay JIT cost")
-    yield
+    manager = JobManager()
+    app.state.optimization_jobs = manager
+    try:
+        yield
+    finally:
+        await manager.close()
+        app.state.optimization_jobs = None
 
 
 app = FastAPI(
