@@ -47,12 +47,13 @@ from app.services.solver_worker import (
     WorkerBusy, WorkerError, WorkerTimeout, isolated_enabled, run_isolated,
 )
 from app import db
+from app.services.auth import Principal, principal
 from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
 from app.solver.mip_repair import MipRepairConfig
 from app.solver.state import best_route_departure, planned_break_intervals, route_schedule_details
 
-router = APIRouter(prefix="/api/v1", tags=["optimization"])
+router = APIRouter(prefix="/api/v1", tags=["optimization"], dependencies=[Depends(principal)])
 
 MAX_ORDERS = 250
 MAX_VEHICLES = 30
@@ -316,13 +317,14 @@ async def optimize(
     request: OptimizationRequest,
     osrm_base_url: str = Depends(get_osrm_base_url),
     matrix_provider: MatrixProvider = Depends(get_matrix_provider),
+    actor: Principal = Depends(principal),
 ) -> OptimizationResponse:
-    return await _optimize(request, osrm_base_url, matrix_provider)
+    return await _optimize(request, osrm_base_url, matrix_provider, organization_id=actor.organization_id)
 
 
 async def _optimize(
     request: OptimizationRequest, osrm_base_url: str, matrix_provider: MatrixProvider,
-    *, force_isolated: bool = False, persist: bool = True,
+    *, force_isolated: bool = False, persist: bool = True, organization_id=None,
 ) -> OptimizationResponse:
     t_request = time.perf_counter()
     cfg = request.solver_config
@@ -544,16 +546,16 @@ async def _optimize(
     # Persist successful calculations with full request/response snapshots.
     # SQLite I/O runs off the async event loop and is isolated from the solver.
     if persist:
-        await _persist_optimization(request, response.model_dump(mode="json"))
+        await _persist_optimization(request, response.model_dump(mode="json"), organization_id)
     return response
 
 
-async def _persist_optimization(request, result):
+async def _persist_optimization(request, result, organization_id=None):
     await asyncio.to_thread(
         db.add_run,
         request.scenario_name or request.depot.address or "Daily plan",
         request.model_dump(mode="json"),
-        result,
+        result, organization_id=organization_id,
     )
 
 
@@ -569,30 +571,36 @@ async def submit_optimization_job(
     request: OptimizationRequest, http_request: Request,
     osrm_base_url: str = Depends(get_osrm_base_url),
     matrix_provider: MatrixProvider = Depends(get_matrix_provider),
+    actor: Principal = Depends(principal),
 ):
     manager = _job_manager(http_request)
 
     async def execute():
         result = await _optimize(
             request, osrm_base_url, matrix_provider,
-            force_isolated=True, persist=False,
+            force_isolated=True, persist=False, organization_id=actor.organization_id,
         )
         return result.model_dump(mode="json")
 
     async def persist_result(result):
-        await _persist_optimization(request, result)
+        await _persist_optimization(request, result, actor.organization_id)
 
-    return manager.submit(execute, persist_result).snapshot()
+    return manager.submit(execute, persist_result, organization_id=actor.organization_id).snapshot()
 
 
 @router.get("/optimization-jobs/{job_id}")
-async def get_optimization_job(job_id: str, http_request: Request):
-    return _job_manager(http_request).get(job_id).snapshot()
+async def get_optimization_job(job_id: str, http_request: Request, actor: Principal = Depends(principal)):
+    return _job_manager(http_request).get(job_id, actor.organization_id).snapshot()
 
 
 @router.delete("/optimization-jobs/{job_id}")
-async def cancel_optimization_job(job_id: str, http_request: Request):
-    return _job_manager(http_request).cancel(job_id).snapshot()
+async def cancel_optimization_job(job_id: str, http_request: Request, actor: Principal = Depends(principal)):
+    return _job_manager(http_request).cancel(job_id, actor.organization_id).snapshot()
+
+
+@router.get("/auth/me")
+def auth_me(actor: Principal = Depends(principal)):
+    return {"organization_id": actor.organization_id, "account_id": actor.account_id, "role": actor.role}
 
 
 @router.get("/demo-scenario", response_model=OptimizationRequest)
@@ -893,32 +901,32 @@ class RunDetail(RunSummary):
 
 
 @router.get("/profiles", response_model=list[ProfileOut])
-def get_profiles() -> list[dict]:
-    return db.list_profiles()
+def get_profiles(actor: Principal = Depends(principal)) -> list[dict]:
+    return db.list_profiles(actor.organization_id)
 
 
 @router.post("/profiles", response_model=ProfileOut, status_code=status.HTTP_201_CREATED)
-def post_profile(profile: ProfileCreate) -> dict:
+def post_profile(profile: ProfileCreate, actor: Principal = Depends(principal)) -> dict:
     return db.add_profile(
         profile.name, profile.depot.model_dump(mode="json"),
         [vehicle.model_dump(mode="json") for vehicle in profile.vehicles],
-        profile.solver_config.model_dump(mode="json"),
+        profile.solver_config.model_dump(mode="json"), organization_id=actor.organization_id,
     )
 
 
 @router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_profile(profile_id: int) -> None:
-    if profile_id < 1 or not db.remove_profile(profile_id):
+def delete_profile(profile_id: int, actor: Principal = Depends(principal)) -> None:
+    if profile_id < 1 or not db.remove_profile(profile_id, actor.organization_id):
         raise HTTPException(status_code=404, detail="profile not found")
 
 
 @router.get("/runs", response_model=list[RunSummary])
-def get_runs() -> list[dict]:
-    return db.list_runs()
+def get_runs(actor: Principal = Depends(principal)) -> list[dict]:
+    return db.list_runs(actor.organization_id)
 
 
 @router.get("/runs/{run_id}", response_model=RunDetail)
-def get_run(run_id: int) -> dict:
-    if run_id < 1 or (run := db.get_run(run_id)) is None:
+def get_run(run_id: int, actor: Principal = Depends(principal)) -> dict:
+    if run_id < 1 or (run := db.get_run(run_id, actor.organization_id)) is None:
         raise HTTPException(status_code=404, detail="run not found")
     return run

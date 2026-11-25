@@ -547,3 +547,29 @@ CI has a separate PostgreSQL 16 service job. The storage contract keeps
 25 runs globally, uses short-lived connections, and has no tenant ownership
 yet. Persistent job tracking, production migration/data transfer, pooling,
 backup/restore and authentication remain separate future work.
+
+
+## Sprint 11D — authenticated tenant-scoped API (pending CI)
+
+For a trusted local installation, keep the default ROUTEPILOT_AUTH_MODE=local.
+Existing profiles and runs remain unowned and are never exposed to authenticated
+organizations. Back up the database before schema v2 adoption.
+
+For an operator-managed private API beta, provision an organization, then
+an account, then an expiring key. Use the same database configuration as the API:
+```bash
+python -m app.services.auth create-org "Example company"
+python -m app.services.auth create-account ORGANIZATION_ID "Dispatcher" --role dispatcher
+python -m app.services.auth issue-key ACCOUNT_ID --days 7
+export ROUTEPILOT_AUTH_MODE=required
+uvicorn app.main:app
+```
+Send the issued key as an Authorization: Bearer header over HTTPS in a deployed
+environment. Keep the token secret; only its digest is stored. To revoke:
+`python -m app.services.auth revoke-key KEY_ID`. Roles viewer, dispatcher
+and admin are supported; viewer cannot submit optimizations or mutate data.
+No public signup, password login, or browser session UI is implemented yet.
+The existing dashboard is for local mode; do not place keys into browser
+storage or expose them to third-party scripts. The job queue is still
+single-process and in-memory. Run the regression suite and PostgreSQL
+integration checks before merging.

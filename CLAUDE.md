@@ -461,3 +461,36 @@ Keep this separation strict:
 - Still single-installation, no authentication or tenant scoping, no durable
   job queue, no public deployment. Tenant-aware schema and authorization
   are Sprint 11D work.
+
+
+### Sprint 11D — private beta API authentication and tenant ownership
+
+- Schema v2 adds organizations, accounts, expiring/revocable access keys and
+  nullable organization foreign keys on profiles and runs. Existing rows
+  remain unowned and accessible ONLY in trusted local mode. Do not silently
+  assign historical data to an organization. Back up before migration.
+- ROUTEPILOT_AUTH_MODE=required protects the /api/v1 router with Bearer
+  authentication; local (default) retains the trusted offline dashboard
+  and can never read owned profiles, runs or jobs. Invalid mode fails closed.
+- Keys are operator-issued via python -m app.services.auth, cryptographically
+  random, stored only as SHA-256 digests, expire after 1–90 days and can be
+  revoked. Roles admin/dispatcher may read and mutate company data; viewer
+  may only read. Admin currently has no additional HTTP management privileges.
+- Tenant scope is derived solely from the authenticated account, not caller
+  body/query parameters. All profile and history lookups, deletes, history
+  retention, synchronous and asynchronous persistence, and job lookup/cancel
+  enforce this scope. Foreign objects return 404; history retains 25 per scope.
+  No cross-tenant geocoding cache in required mode. Job queue and retention
+  remain globally bounded per process, not per tenant.
+- API credentials are not a browser login system; the current dashboard is
+  local-mode only. Do not put bearer keys into browser storage or expose them
+  to the existing external CDN scripts. Browser session authentication,
+  password recovery, invitations, account management, rate limiting and
+  deployment behind HTTPS remain future work. No public deployment claim.
+- Revocation blocks subsequent requests; already-admitted jobs may finish.
+  Organization membership management and historical data adoption are operator
+  tasks; never auto-adopt legacy data. Health/docs and static dashboard remain
+  public; protect infrastructure access at deployment.
+- Tests cover API authentication/roles, cross-company profile/history/job
+  isolation, expiry, revocation and per-company history retention. Real
+  PostgreSQL CI runs the storage isolation contracts. Solver unchanged.

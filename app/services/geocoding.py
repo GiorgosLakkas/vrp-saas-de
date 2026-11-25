@@ -100,10 +100,13 @@ async def geocode_address(
     country = country.strip() or "Germany"
     key = _key(address, postal_code, city, country)
     path = Path(cache_path) if cache_path is not None else DEFAULT_CACHE_PATH
-    _read_cache(path)
-    with _lock:
-        if (cached := _memory.get(str(path) + ":" + key)) is not None:
-            return cached
+    # Do not share customer-address cache across organizations.
+    use_cache = os.environ.get('ROUTEPILOT_AUTH_MODE', 'local').strip().lower() == 'local'
+    if use_cache:
+        _read_cache(path)
+        with _lock:
+            if (cached := _memory.get(str(path) + ':' + key)) is not None:
+                return cached
     query = ", ".join((address.strip(), postal_code.strip(), city.strip(), country))
     service_url = (photon_url or os.environ.get("PHOTON_BASE_URL") or DEFAULT_PHOTON_URL).rstrip("/")
     owns_client = client is None
@@ -140,7 +143,8 @@ async def geocode_address(
                 break
         if match is None:
             raise GeocodingError(f"no matching address found for {query}")
-        _store_cache(path, key, *match)
+        if use_cache:
+            _store_cache(path, key, *match)
         return match
     except (httpx.HTTPError, ValueError) as exc:
         if isinstance(exc, GeocodingError):
