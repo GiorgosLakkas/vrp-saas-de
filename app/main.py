@@ -36,12 +36,17 @@ from app.services.durable_jobs import DurableJobManager
 from app.services import job_journal
 from app.services import auth, storage, insights
 from app.services.solver_worker import isolated_enabled
-from app.services import security
+from app.services import security, operations
 from app.solver.engine import warmup_solver
 
 logger = logging.getLogger(__name__)
 
 APP_VERSION = "0.1.0"
+
+
+def storage_init():
+    with storage.connect():
+        pass
 
 
 @asynccontextmanager
@@ -58,6 +63,9 @@ async def lifespan(app: FastAPI):
             raise RuntimeError('Production database initialization failed') from None
         if not all((STATIC / 'vendor' / name).is_file() for name in ('maplibre-gl.js', 'maplibre-gl.css', 'tailwind.css')):
             raise RuntimeError('Production frontend assets missing')
+    if not security.production():
+        await asyncio.to_thread(storage_init)
+    app.state.metrics = operations.Metrics()
     app.state.tenant_limiter = security.WindowLimiter()
     app.state.solver_ready = False
     try:
@@ -102,6 +110,7 @@ if allowed_origins:
 
 
 app.add_middleware(security.ProductionGuard)
+app.add_middleware(operations.RequestMetrics)
 
 
 @app.exception_handler(RequestValidationError)
@@ -155,7 +164,7 @@ async def add_security_headers(request: Request, call_next):
         if request.url.scheme == "https":
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if request.url.path == "/health":
+        if request.url.path in ("/health", "/live", "/ready", "/ops/metrics"):
             response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -251,6 +260,37 @@ async def health() -> dict:
         "osrm_connected": await probe_osrm(osrm_url),
         "osrm_url": "" if security.production() else osrm_url,
     }
+
+
+@app.get("/live", include_in_schema=False)
+def live():
+    return JSONResponse({"status":"alive"}, headers={"Cache-Control":"no-store"})
+
+
+@app.get("/ready", include_in_schema=False)
+async def ready(request: Request):
+    manager = getattr(request.app.state, "optimization_jobs", None)
+    supervisor = manager is not None and getattr(manager, "healthy", True) and not manager.closed
+    if isinstance(manager, DurableJobManager):
+        supervisor = supervisor and manager.loop_task is not None and not manager.loop_task.done()
+    database = await asyncio.to_thread(operations.database_ready)
+    url = os.environ.get("OSRM_BASE_URL", "").strip()
+    routing = await probe_osrm(url) if url else not security.production()
+    checks = {"solver":bool(getattr(request.app.state,"solver_ready",False)),
+              "database":database,"job_supervisor":bool(supervisor),"routing":routing}
+    good = all(checks.values())
+    return JSONResponse({"status":"ready" if good else "not_ready","checks":checks},
+                        status_code=200 if good else 503, headers={"Cache-Control":"no-store"})
+
+
+@app.get("/ops/metrics", include_in_schema=False)
+def operator_metrics(request: Request):
+    if not operations.operator_allowed(request):
+        raise HTTPException(404,"Not found")
+    metrics = getattr(request.app.state,"metrics",None)
+    if metrics is None:
+        raise HTTPException(503,"Metrics unavailable")
+    return JSONResponse(metrics.snapshot(), headers={"Cache-Control":"no-store"})
 
 
 @app.get("/", include_in_schema=False)
