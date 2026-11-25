@@ -18,7 +18,7 @@ services:
     security_opt:
       - no-new-privileges:true
   osrm:
-    image: ghcr.io/project-osrm/osrm-backend:latest
+    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:latest}
     profiles: ["routing"]
     command: osrm-routed --algorithm mld /data/routepilot.osrm
     volumes:
@@ -29,14 +29,14 @@ services:
     security_opt:
       - no-new-privileges:true
   osrm-prepare:
-    image: ghcr.io/project-osrm/osrm-backend:latest
+    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:latest}
     profiles: ["preprocess"]
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
         osrm-extract -p /opt/car.lua /data/routepilot.osm.pbf
-        osrm-partition /data/bavaria-latest.osrm
-        osrm-customize /data/bavaria-latest.osrm
+        osrm-partition /data/routepilot.osrm
+        osrm-customize /data/routepilot.osrm
     volumes:
       - ./osrm-data:/data
 
