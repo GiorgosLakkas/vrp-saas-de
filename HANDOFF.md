@@ -673,3 +673,21 @@ driver mileage; repeated runs are not unique deliveries. These numbers
 are not verified financial savings, labor savings or net ROI.
 No migration is needed for this milestone. Verify all CI workflows before
 merge; Sprint 13 remains production hardening and private beta deployment.
+
+
+## Sprint 13B — durable jobs (pending CI)
+
+Back up the database before schema v6. Local opt-in:
+```bash
+ROUTEPILOT_JOB_STORE=durable ROUTEPILOT_WORKER_MODE=isolated uvicorn app.main:app
+```
+Run one supervisor only; production selects durable mode automatically and
+requires PostgreSQL. The Jobs/Berechnungen dialog lists recent jobs; use
+optimization history to restore saved route plans. Queued jobs resume after
+restart; interrupted running jobs fail explicitly and require resubmission.
+Finished results and history are committed together; the last 32 terminal
+jobs per scope and 25 history runs are retained. No multi-replica queue,
+automatic retry, submission idempotency or HA guarantee. A storage error
+stops the dispatcher until restart. Review job_supervisor_ready on /health.
+The container integration now verifies durable jobs using real PostgreSQL
+and OSRM. No paid services or solver changes. Merge only after CI passes.
