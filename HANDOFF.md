@@ -621,3 +621,22 @@ invalidates linked sessions. Existing local data is not assigned to tenants.
 No password signup/reset, admin self-service, durable job state or deployment
 TLS is implemented. The Chromium integration workflow exercises the browser
 workspace; its results must be reviewed before merge.
+
+
+## Sprint 12B — company administration (pending CI)
+
+In required authentication mode, use the existing operator CLI to create
+an admin account for the company and issue its key:
+```bash
+python -m app.services.auth create-account ORGANIZATION_ID "Company admin" --role admin
+python -m app.services.auth issue-key ACCOUNT_ID --days 7
+```
+Open the authenticated dashboard and sign in with that key. Team / Team
+verwalten allows admins to create dispatchers and viewers, issue and revoke
+keys, change roles, disable access and inspect the activity log. Share newly
+issued keys securely; the application cannot redisplay them. Admin accounts
+remain operator-managed. Local mode has no company administration. Existing
+accounts are migrated to active status; back up the database before schema v4.
+CI must pass before merge. Password login, email delivery, self-service
+administrator recovery, tamper-proof audit storage and durable job state
+remain outside this milestone.
