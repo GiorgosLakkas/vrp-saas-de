@@ -1,0 +1,152 @@
+"""Bounded, single-process async optimization jobs; no durable queue."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Awaitable, Callable
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+logger = logging.getLogger(__name__)
+TERMINAL = {"succeeded", "failed", "cancelled"}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass
+class Job:
+    id: str
+    created_at: str
+    status: str = "queued"
+    started_at: str | None = None
+    finished_at: str | None = None
+    result: dict | None = None
+    error: dict | None = None
+    task: asyncio.Task | None = None
+
+    def snapshot(self):
+        return {key: getattr(self, key) for key in (
+            "id", "status", "created_at", "started_at", "finished_at", "result", "error"
+        )}
+
+
+class JobManager:
+    """All state is confined to the application event loop.
+
+    One active job by default, eight waiting jobs, 32 retained terminal
+    snapshots. The existing isolated worker supervisor enforces CPU execution
+    deadlines. Queue wait is separate from the solve budget.
+    """
+
+    def __init__(self, max_running=1, max_queued=8, max_finished=32):
+        if min(max_running, max_queued, max_finished) < 1:
+            raise ValueError("Job limits must be positive")
+        self.max_running = max_running
+        self.max_queued = max_queued
+        self.max_finished = max_finished
+        self.jobs: OrderedDict[str, Job] = OrderedDict()
+        self.pending = OrderedDict()
+        self.active = set()
+        self.closed = False
+
+    def submit(self, execute: Callable[[], Awaitable[dict]],
+               persist: Callable[[dict], Awaitable[None]]) -> Job:
+        if self.closed or len(self.pending) >= self.max_queued:
+            raise HTTPException(503, "Optimization job queue is full or unavailable",
+                                headers={"Retry-After": "1"})
+        job = Job(uuid4().hex, now())
+        self.jobs[job.id] = job
+        self.pending[job.id] = (execute, persist)
+        self._dispatch()
+        return job
+
+    def get(self, job_id):
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise HTTPException(404, "Optimization job not found")
+        return job
+
+    def cancel(self, job_id):
+        job = self.get(job_id)
+        if job.status in TERMINAL:
+            return job
+        if job.status == "finalizing":
+            raise HTTPException(409, "Optimization result is being saved")
+        if job.status == "queued":
+            self.pending.pop(job.id, None)
+            self._finish(job, "cancelled")
+        elif job.status == "running":
+            job.status = "cancelling"
+            job.task.cancel()
+        return job
+
+    def _finish(self, job, status):
+        job.status = status
+        job.finished_at = now()
+        self.jobs.move_to_end(job.id)
+        finished = [key for key, value in self.jobs.items() if value.status in TERMINAL]
+        for key in finished[:-self.max_finished]:
+            self.jobs.pop(key)
+
+    def _dispatch(self):
+        while not self.closed and self.pending and len(self.active) < self.max_running:
+            job_id, (execute, persist) = self.pending.popitem(last=False)
+            job = self.jobs[job_id]
+            self.active.add(job_id)
+            job.status = "running"
+            job.started_at = now()
+            job.task = asyncio.create_task(self._run(job, execute, persist))
+            job.task.add_done_callback(lambda task, j=job: self._done(j, task))
+
+    async def _run(self, job, execute, persist):
+        try:
+            result = await execute()
+            job.status = "finalizing"
+            # Cancellation is rejected once the durable history write begins.
+            await persist(result)
+            job.result = result
+            self._finish(job, "succeeded")
+        except asyncio.CancelledError:
+            self._finish(job, "cancelled")
+            raise
+        except HTTPException as exc:
+            job.error = {"status_code": exc.status_code, "detail": str(exc.detail)}
+            self._finish(job, "failed")
+        except Exception:
+            logger.error("Optimization job failed (%s)", job.id)
+            job.error = {"status_code": 500, "detail": "Optimization job failed"}
+            self._finish(job, "failed")
+
+    def _done(self, job, task):
+        # A task may be cancelled before its coroutine ever starts.
+        if job.status not in TERMINAL:
+            if task.cancelled():
+                self._finish(job, "cancelled")
+            else:
+                job.error = {"status_code": 500, "detail": "Optimization job failed"}
+                self._finish(job, "failed")
+        if not task.cancelled():
+            task.exception()
+        job.task = None
+        self.active.discard(job.id)
+        self._dispatch()
+
+    async def close(self):
+        self.closed = True
+        for key in list(self.pending):
+            self.cancel(key)
+        tasks = []
+        for key in list(self.active):
+            job = self.jobs.get(key)
+            if job is not None and job.task is not None:
+                tasks.append(job.task)
+                if job.status == "running":
+                    self.cancel(key)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
