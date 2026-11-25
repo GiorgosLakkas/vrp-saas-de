@@ -24,7 +24,7 @@ from pathlib import Path
 
 from app.api.routes import router
 from app.services.jobs import JobManager
-from app.services import auth
+from app.services import auth, storage
 from app.services.solver_worker import isolated_enabled
 from app.solver.engine import warmup_solver
 
@@ -141,8 +141,13 @@ def login_page():
 @app.get("/session/workspace")
 def workspace(request: Request):
     actor = auth.principal(request)
-    return {"authenticated": auth.enabled(), "role": actor.role,
+    info = {"authenticated": auth.enabled(), "role": actor.role,
             "organization_id": actor.organization_id, "async_jobs": isolated_enabled()}
+    if actor.organization_id is not None:
+        with storage.connect() as db:
+            row = db.execute("SELECT name FROM organizations WHERE id=?", (actor.organization_id,)).fetchone()
+            info["organization_name"] = row["name"] if row else ""
+    return info
 
 
 
