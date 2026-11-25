@@ -9,6 +9,7 @@ import time
 import httpx
 import http_smoke
 import browser_smoke
+from production_network import inspect_stack
 
 BASE = "https://routepilot.test:8443"
 COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f",
@@ -28,12 +29,7 @@ def main():
         raise RuntimeError("Disposable stack marker missing")
     if execute("exec","-T","api","printenv","ROUTEPILOT_DEPLOYMENT_MODE") != "production":
         raise RuntimeError("Production mode required")
-    if execute("port","proxy","8443") != "127.0.0.1:8443":
-        raise RuntimeError("Proxy must be loopback only")
-    # Compose's port command fails when there is no published port.
-    for service,port in (("api","8000"),("osrm","5000"),("postgres","5432")):
-        result=subprocess.run([*COMPOSE,"port",service,port],capture_output=True,text=True,timeout=10)
-        assert not result.stdout.strip(), "Unexpected published backend port"
+    inspect_stack(COMPOSE)
     http_smoke.COMPOSE = COMPOSE
     cert=Path(__file__).parent/".tls-fixture/cert.pem"
     context=ssl.create_default_context(cafile=str(cert))
@@ -51,7 +47,7 @@ def main():
         login=client.get("/login")
         assert login.status_code==200
         assert login.headers["strict-transport-security"]=="max-age=31536000"
-        policy=next(x for x in login.headers["content-security-policy"].split(";") if x.startswith("script-src"))
+        policy=next(x for x in login.headers["content-security-policy"].split(";") if x.strip().startswith("script-src"))
         assert "'unsafe-inline'" not in policy and "'sha256-" in policy
         assert client.get("/api/v1/runs").status_code==401
         assert client.post("/session/login",content=b"x"*(1024*1024+1)).status_code==413
