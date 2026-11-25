@@ -80,7 +80,9 @@ def database_ready():
         url = storage.database_url()
         if url:
             import psycopg
-            with psycopg.connect(url, connect_timeout=2, options="-c statement_timeout=1000 -c lock_timeout=1000") as conn:
+            from psycopg.conninfo import conninfo_to_dict
+            options = conninfo_to_dict(url).get("options","")
+            with psycopg.connect(url, connect_timeout=2, options=options+" -c statement_timeout=1000 -c lock_timeout=1000") as conn:
                 rows = conn.execute("SELECT version FROM routepilot_schema_migrations ORDER BY version").fetchall()
         else:
             import sqlite3
