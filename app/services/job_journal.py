@@ -20,7 +20,7 @@ MAX_FINISHED = 32
 
 def enabled():
     from app.services.security import production
-    mode = os.environ.get("ROUTEPILOT_JOB_STORE", "durable" if production() else "memory")
+    mode = os.environ.get("ROUTEPILOT_JOB_STORE", "").strip() or ("durable" if production() else "memory")
     if mode not in ("durable", "memory") or (production() and mode != "durable"):
         raise RuntimeError("Invalid job store: production requires durable jobs")
     return mode == "durable"
