@@ -177,16 +177,19 @@ async def observe(client, request, mode):
                         body=res.json()
                     if body["status"]!="succeeded":
                         row["outcome"]="job_"+body["status"]
+                        row["job_error_status"]=(body.get("error") or {}).get("status_code")
                         return row
                     body=body["result"]
                 row.update(inspect_result(request,body),outcome="valid")
     except TimeoutError:
         row["outcome"]="deadline"
-    except (httpx.HTTPError,ValueError,KeyError,TypeError,OverflowError):
-        row["outcome"]="invalid_or_network"
+    except httpx.HTTPError:
+        row["outcome"]="network_error"
+    except (ValueError,KeyError,TypeError,OverflowError):
+        row["outcome"]="invalid_response"
     finally:
         row["seconds"]=time.monotonic()-started
-        if job_id and row["outcome"] in ("deadline","poll_error","invalid_or_network"):
+        if job_id and row["outcome"] in ("deadline","poll_error","network_error","invalid_response"):
             try:
                 await client.delete("/api/v1/optimization-jobs/"+job_id,timeout=3)
             except httpx.HTTPError:
@@ -276,6 +279,10 @@ def main():
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
     print(json.dumps(report["summary"],indent=2))
+    if (report["recovery"]["outcome"]!="valid" or not report["recovery"]["road_only"]
+        or not report["recovery"]["fully_feasible"] or report["readiness_after"]!=200
+        or any(r["outcome"]=="invalid_response" for r in report["requests"])):
+        return 1
     if args.strict and (any(s["valid"]!=s["attempts"] or s["road_only"]!=s["attempts"]
                            or s["fully_feasible"]!=s["attempts"] for s in report["summary"])
                        or report["recovery"]["outcome"]!="valid" or not report["recovery"]["road_only"]
