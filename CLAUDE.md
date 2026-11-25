@@ -616,3 +616,33 @@ Keep this separation strict:
   historical draft versions or real-time collaborative editing.
 - Added API, cross-backend concurrent revision and actual Chromium
   persistence/editing tests. No solver or paid infrastructure changes.
+
+
+### Sprint 12D — business insights and onboarding
+
+- GET /api/v1/insights returns only tenant-scoped aggregates from the latest
+  retained 25 successful calculation snapshots (not all submitted jobs).
+  It includes complete/feasible, other and unknown outcomes, median
+  reported solve time, saved fleet and draft counts. No customer IDs,
+  addresses or plan names are returned.
+- Distance comparison uses only complete modeled-feasible plans with known
+  matrix provenance, positive initial distance and served distance consistent
+  with optimized distance. OSRM and offline estimates are grouped separately.
+  OSRM provenance is not a guarantee of coverage or unpatched real distances.
+  Retain signed changes and calculate weighted percentage from distance totals.
+  The reference is solver initial construction, not prior actual driven routes.
+  Repeated calculations can represent the same deliveries; totals are not
+  realized savings or unique deliveries.
+- Current-plan monthly cost projection requires explicit variable EUR/km
+  (0–100) and repeated plans per month (1–31). Assumptions are ephemeral.
+  No automatic labor, speed, fixed cost, subscription or tax assumptions.
+  Suppress estimates for partial/infeasible/unknown results, manually
+  evaluated routes and changed current planning inputs. A negative modeled
+  difference remains negative. Feasibility is not legal certification.
+- Bilingual business insights dialog includes cost assumptions and a
+  state-based onboarding checklist (orders, fleet, saved profile, saved
+  plan, completed feasible calculation). No accounting integration,
+  actual mileage/dispatch tracking, expanded history, or durable cost settings.
+- API and cross-database tests cover exclusions, weighted comparisons,
+  isolation and retention; Chromium tests cover the dialog and cost inputs.
+  No new schema, solver dependency or paid infrastructure.

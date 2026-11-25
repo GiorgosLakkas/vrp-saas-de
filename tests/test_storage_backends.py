@@ -258,3 +258,25 @@ def test_planning_drafts_cross_backend_and_concurrent_revision(backend):
     assert exc.value.status_code == 404
     planning.delete_scenario(org, item["id"], 2)
     assert planning.list_scenarios(org) == []
+
+
+def test_business_insights_cross_backend(backend):
+    from app.services import auth, insights, planning
+    a = auth.create_organization("Metrics A")
+    b = auth.create_organization("Metrics B")
+    request = {"orders": [{"id":"A"}]}
+    response = {"feasible":True,"served_routes_feasible":True,
+                "served_orders_count":1,"unassigned_orders_count":0,"unassigned_orders":[],
+                "initial_distance_km":10,"optimized_distance_km":8,"served_distance_km":8,
+                "savings_percent":20,"matrix_source":"osrm","solve_time_ms":10}
+    for i in range(27):
+        db.add_run(str(i), request, response, organization_id=a)
+    db.add_run("Other", request, {**response,"matrix_source":"fallback"}, organization_id=b)
+    planning.create_scenario(a,"Draft",{"orders":[]})
+    data = insights.overview(a)
+    assert data["attempts"] == 25
+    assert data["matrix_groups"]["osrm"]["distance_change_km"] == 50
+    assert data["matrix_groups"]["fallback"]["count"] == 0
+    assert data["saved_scenarios"] == 1
+    assert insights.overview(b)["matrix_groups"]["fallback"]["count"] == 1
+    assert insights.overview(None)["attempts"] == 0
