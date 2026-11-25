@@ -56,20 +56,23 @@ def valid(body):
     assert all(route["total_load"] <= 30 and route["total_distance_km"] > 0 for route in routes)
 
 
+async def ready(client):
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        try:
+            health = (await client.get("/health", timeout=3)).json()
+            if health["solver_ready"] and health["osrm_connected"]:
+                return
+        except (httpx.HTTPError, ValueError, KeyError):
+            pass
+        await asyncio.sleep(2)
+    raise AssertionError("Solver/OSRM readiness did not succeed")
+
+
 async def check(base):
     # Probe readiness, not just successful HTTP: both actual services needed.
     async with httpx.AsyncClient(base_url=base, timeout=65) as client:
-        deadline = time.monotonic() + 180
-        while time.monotonic() < deadline:
-            try:
-                health = (await client.get("/health", timeout=3)).json()
-                if health["solver_ready"] and health["osrm_connected"]:
-                    break
-            except (httpx.HTTPError, ValueError, KeyError):
-                pass
-            await asyncio.sleep(2)
-        else:
-            raise AssertionError("Solver/OSRM readiness did not succeed")
+        await ready(client)
         org_a, key_a, token_a = credentials("Synthetic A", "dispatcher")
         _, _, token_b = credentials("Synthetic B", "dispatcher")
         account_v = operator("create-account", org_a, "Read only", "--role", "viewer")
@@ -120,8 +123,18 @@ async def check(base):
         valid(snapshot["result"])
         async_elapsed = time.perf_counter() - started
         assert len((await client.get("/api/v1/runs", headers=ha)).json()) == 5
+        # Durable history survives API restart; the intentionally in-memory
+        # job ID does not. A fresh connection avoids stale keep-alive sockets.
+        subprocess.run([*COMPOSE, "restart", "api"], check=True, timeout=90,
+                       capture_output=True)
+        async with httpx.AsyncClient(base_url=base, timeout=65) as restarted:
+            await ready(restarted)
+            assert len((await restarted.get("/api/v1/runs", headers=ha)).json()) == 5
+            assert (await restarted.get(url, headers=ha)).status_code == 404
+            assert (await restarted.get("/api/v1/runs", headers=hb)).json() == []
         operator("revoke-key", key_a)
-        assert (await client.get("/api/v1/runs", headers=ha)).status_code == 401
+        async with httpx.AsyncClient(base_url=base, timeout=10) as restarted:
+            assert (await restarted.get("/api/v1/runs", headers=ha)).status_code == 401
         return {
             "network": "real HTTP to containerized Uvicorn",
             "database": "PostgreSQL 16",
@@ -136,6 +149,7 @@ async def check(base):
             "exhausted_budget_status": failure.status_code,
             "tenant_and_role_checks": "passed",
             "revocation_check": "passed",
+            "restart_history_and_ephemeral_job_check": "passed",
             "limitations": "Tiny fictional graph, four sync requests, no capacity/SLA claim; exhausted budget is a pre-execution rejection, not an active worker kill.",
         }
 
