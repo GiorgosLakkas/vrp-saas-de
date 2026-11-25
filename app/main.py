@@ -15,13 +15,17 @@ import os
 import httpx
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 from pathlib import Path
 
 from app.api.routes import router
 from app.services.jobs import JobManager
+from app.services import auth
+from app.services.solver_worker import isolated_enabled
 from app.solver.engine import warmup_solver
 
 logger = logging.getLogger(__name__)
@@ -66,7 +70,7 @@ if allowed_origins:
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith("/api/v1/"):
+    if request.url.path.startswith(("/api/v1/", "/session/")) or request.url.path in ("/", "/login"):
         response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -81,9 +85,65 @@ async def add_security_headers(request: Request, call_next):
         "connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
         "font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
     )
+    if auth.enabled():
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
+            "connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
+            "worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; "
+            "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        )
     return response
 
 app.include_router(router)
+STATIC = Path(__file__).parent / "static"
+app.mount("/assets", StaticFiles(directory=STATIC / "vendor", check_dir=False), name="assets")
+
+
+class SessionLogin(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
+
+
+@app.post("/session/login")
+def login(request: Request, body: SessionLogin):
+    if not auth.enabled():
+        raise HTTPException(404, "Browser sign-in disabled")
+    auth.require_origin(request)
+    session = auth.create_session(body.token)
+    if session is None:
+        raise HTTPException(401, "Invalid or expired access credential")
+    auth.end_session(request.cookies.get(auth.SESSION_COOKIE, ""))
+    token, max_age = session
+    response = JSONResponse({"ok": True})
+    response.set_cookie(auth.SESSION_COOKIE, token, max_age=max_age,
+                        httponly=True, secure=auth.browser_origin().startswith("https://"),
+                        samesite="strict", path="/")
+    return response
+
+
+@app.post("/session/logout")
+def logout(request: Request):
+    auth.require_origin(request)
+    auth.end_session(request.cookies.get(auth.SESSION_COOKIE, ""))
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(auth.SESSION_COOKIE, path="/", httponly=True,
+                           secure=auth.browser_origin().startswith("https://"), samesite="strict")
+    return response
+
+
+@app.get("/login", include_in_schema=False)
+def login_page():
+    if not auth.enabled():
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC / "login.html", media_type="text/html")
+
+
+@app.get("/session/workspace")
+def workspace(request: Request):
+    actor = auth.principal(request)
+    return {"authenticated": auth.enabled(), "role": actor.role,
+            "organization_id": actor.organization_id, "async_jobs": isolated_enabled()}
+
 
 
 async def probe_osrm(base_url: str) -> bool:
@@ -116,5 +176,14 @@ async def health() -> dict:
 
 
 @app.get("/", include_in_schema=False)
-async def dashboard() -> FileResponse:
-    return FileResponse(Path(__file__).parent / "static" / "index.html", media_type="text/html")
+def dashboard(request: Request):
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    if auth.enabled():
+        if auth.session_actor(request.cookies.get(auth.SESSION_COOKIE, "")) is None:
+            return RedirectResponse("/login", status_code=303)
+        if not all((STATIC / "vendor" / name).is_file() for name in ("maplibre-gl.js", "maplibre-gl.css", "tailwind.css")):
+            return HTMLResponse("Dashboard assets missing. Run scripts/build_frontend.sh.", status_code=503)
+        html = html.replace('<script src="https://cdn.tailwindcss.com"></script>',
+                            '<link rel="stylesheet" href="/assets/tailwind.css">')
+        html = html.replace("https://unpkg.com/maplibre-gl@4.7.1/dist/", "/assets/")
+    return HTMLResponse(html)
