@@ -3,30 +3,35 @@ from playwright.sync_api import sync_playwright, expect
 from http_smoke import credentials
 
 
-def main():
+def main(base='http://localhost:8000', *, test_tls=False):
     _, _, token = credentials("Browser smoke company", "dispatcher")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
-        context = browser.new_context()
+        context = browser.new_context(ignore_https_errors=test_tls)
         # No requests to external tile/CDN providers in automated tests.
         context.route("**/*", lambda route: route.continue_()
-                      if route.request.url.startswith("http://localhost:8000/")
+                      if route.request.url.startswith(base + "/")
                       else route.abort())
         page = context.new_page()
+        if test_tls:
+            page.add_init_script("""window.rpScriptViolations = []; document.addEventListener('securitypolicyviolation', e => { if (e.effectiveDirective.startsWith('script-src')) window.rpScriptViolations.push(e.effectiveDirective); });""")
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        page.goto("http://localhost:8000/")
-        expect(page).to_have_url("http://localhost:8000/login")
+        page.goto(base + "/")
+        expect(page).to_have_url(base + "/login")
         page.locator("#en").click()
         expect(page.locator("#title")).to_have_text("Welcome back")
         page.locator("#token").fill(token)
         page.locator("#submit").click()
-        expect(page).to_have_url("http://localhost:8000/")
+        expect(page).to_have_url(base + "/")
         expect(page.locator("#signOut")).to_be_visible(timeout=30000)
         expect(page.locator("#workspaceRole")).to_have_text("Browser smoke company · Dispatcher")
         assert page.evaluate("typeof window.maplibregl") == "object"
         cookie = next(c for c in context.cookies() if c["name"] == "routepilot_session")
         assert cookie["httpOnly"] and cookie["sameSite"] == "Strict"
+        if test_tls:
+            assert cookie["secure"]
+            assert page.evaluate("window.isSecureContext")
         assert token not in page.evaluate("JSON.stringify(localStorage)")
         page.locator("#csvFile").set_input_files({
             "name": "synthetic.csv", "mimeType": "text/csv",
@@ -70,6 +75,15 @@ def main():
         assert submitted.value.status == 202
         expect(page.locator("#jobState")).to_have_text("Completed", timeout=90000)
         expect(page.locator("#cancelJob")).to_be_disabled()
+        with page.expect_download() as export:
+            page.locator("#exportManifests").click()
+        assert export.value.suggested_filename == "driver-manifests.csv"
+        import csv
+        with export.value.path().open(encoding="utf-8-sig",newline="") as stream:
+            rows=list(csv.DictReader(stream,delimiter=";"))
+        assert sorted(row["order_id"] for row in rows)==["A","B"]
+        if test_tls:
+            assert not page.evaluate("window.rpScriptViolations")
         page.locator("#openJobs").click()
         expect(page.locator("#recentJobs")).to_contain_text("Completed")
         page.locator("#closeJobs").click()
@@ -89,7 +103,7 @@ def main():
         page.locator("#langDe").click()
         expect(page.locator("#jobState")).to_have_text("Abgeschlossen")
         page.locator("#signOut").click()
-        expect(page).to_have_url("http://localhost:8000/login")
+        expect(page).to_have_url(base + "/login")
         assert not any(c["name"] == "routepilot_session" for c in context.cookies())
         # An administrator can create a member and show a one-time access key.
         _, _, admin_token = credentials("Browser admin company", "admin")
@@ -108,7 +122,7 @@ def main():
         page.locator("#closeCompany").click()
         expect(page.locator("#issuedKey")).to_have_value("")
         page.locator("#signOut").click()
-        expect(page).to_have_url("http://localhost:8000/login")
+        expect(page).to_have_url(base + "/login")
         page.locator("#token").fill(issued)
         page.locator("#submit").click()
         expect(page.locator("#workspaceRole")).to_contain_text("Nur Lesen", timeout=30000)
@@ -118,6 +132,8 @@ def main():
         page.locator("#openPlanning").click()
         expect(page.locator("#saveDraftCopy")).to_be_disabled()
         expect(page.locator("#draftList")).to_have_text("Keine Treffer")
+        if test_tls:
+            assert not page.evaluate("window.rpScriptViolations")
         assert not errors, errors
         browser.close()
 
