@@ -48,7 +48,7 @@ def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
     assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
     assert db.add_profile("New", {}, [], {})["id"] > 17
     with sqlite3.connect(sqlite_path) as conn:
-        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,)]
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,), (4,)]
 
 
 def test_newer_schema_rejected(sqlite_path):
@@ -184,3 +184,32 @@ def test_browser_session_cross_backend(backend):
     session, _ = auth.create_session(token)
     auth.revoke_key(key)
     assert auth.session_actor(session) is None
+
+
+def test_company_administration_cross_backend(backend):
+    from app.services import auth, company
+    from fastapi import HTTPException
+    org = auth.create_organization("A")
+    other = auth.create_organization("B")
+    actor = auth.Principal(org, auth.create_account(org,"Admin","admin"),"admin")
+    outsider = auth.Principal(other, auth.create_account(other,"Admin","admin"),"admin")
+    member = company.create_member(actor,"Dispatch","dispatcher",7)
+    account_id = member["account_id"]
+    assert auth.authenticate(member["token"]).organization_id == org
+    session, _ = auth.create_session(member["token"])
+    with pytest.raises(HTTPException) as exc:
+        company.disable_member(outsider,account_id)
+    assert exc.value.status_code == 404
+    company.change_role(actor,account_id,"viewer")
+    assert auth.session_actor(session).role == "viewer"
+    for _ in range(4):
+        company.issue_member_key(actor,account_id,1)
+    with pytest.raises(HTTPException) as exc:
+        company.issue_member_key(actor,account_id,1)
+    assert exc.value.status_code == 409
+    company.disable_member(actor,account_id)
+    assert auth.authenticate(member["token"]) is None
+    assert auth.session_actor(session) is None
+    assert len(company.list_audit(actor)) == 7
+    assert company.list_audit(outsider) == []
+    assert all("token" not in key for m in company.list_members(actor) for key in m["keys"])

@@ -82,7 +82,7 @@ def authenticate(token):
         row = db.execute("""
             SELECT a.id,a.organization_id,a.role FROM access_keys k
             JOIN accounts a ON a.id=k.account_id
-            WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>?
+            WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1
         """, (digest(token), int(time.time()))).fetchone()
     return Principal(row["organization_id"], row["id"], row["role"]) if row else None
 
@@ -110,7 +110,7 @@ def create_session(token):
         return None
     now = int(time.time())
     with connect() as db:
-        row = db.execute("SELECT id,expires_at FROM access_keys WHERE token_digest=? AND revoked=0 AND expires_at>?",
+        row = db.execute("SELECT k.id,k.expires_at FROM access_keys k JOIN accounts a ON a.id=k.account_id WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1",
                          (digest(token), now)).fetchone()
         if row is None:
             return None
@@ -131,7 +131,7 @@ def session_actor(token):
             SELECT a.id,a.organization_id,a.role FROM browser_sessions s
             JOIN access_keys k ON s.key_id=k.id
             JOIN accounts a ON k.account_id=a.id
-            WHERE s.token_digest=? AND s.expires_at>? AND k.expires_at>? AND k.revoked=0
+            WHERE s.token_digest=? AND s.expires_at>? AND k.expires_at>? AND k.revoked=0 AND a.active=1
         """, (digest(token), now, now)).fetchone()
     return Principal(row["organization_id"], row["id"], row["role"]) if row else None
 
