@@ -108,6 +108,8 @@ class DurableJobManager:
             self.closed = True
             self.wake.set()
             # Drain the active solve on graceful shutdown; queued jobs survive.
-        if self.loop_task is not None:
-            await self.loop_task
-        await asyncio.to_thread(self.journal.close)
+        try:
+            if self.loop_task is not None:
+                await self.loop_task
+        finally:
+            await asyncio.to_thread(self.journal.close)
