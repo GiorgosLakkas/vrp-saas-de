@@ -48,7 +48,7 @@ def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
     assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
     assert db.add_profile("New", {}, [], {})["id"] > 17
     with sqlite3.connect(sqlite_path) as conn:
-        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,), (4,), (5,)]
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,), (4,), (5,), (6,)]
 
 
 def test_newer_schema_rejected(sqlite_path):
@@ -280,3 +280,64 @@ def test_business_insights_cross_backend(backend):
     assert data["saved_scenarios"] == 1
     assert insights.overview(b)["matrix_groups"]["fallback"]["count"] == 1
     assert insights.overview(None)["attempts"] == 0
+
+
+def test_durable_job_recovery_and_atomic_history_cross_backend(backend):
+    from app.services import auth, job_journal
+    from fastapi import HTTPException
+    org = auth.create_organization("Jobs A")
+    other = auth.create_organization("Jobs B")
+    request = {"depot":{"lat":48.135,"lon":11.582},"orders":[{"id":"A"}]}
+    result = {"initial_distance_km":10,"optimized_distance_km":8,
+              "savings_percent":20,"feasible":True,"routes":[]}
+    first = job_journal.Journal()
+    first.open()
+    try:
+        running = first.submit(org,request)
+        assert first.claim()[0] == running["id"]
+        queued = first.submit(org,request)
+        cancelled = first.submit(other,request)
+        assert first.cancel(cancelled["id"],other)["status"] == "cancelled"
+        with pytest.raises(HTTPException) as exc:
+            first.get(queued["id"],other)
+        assert exc.value.status_code == 404
+        with pytest.raises(RuntimeError, match="Another durable"):
+            job_journal.Journal().open()
+    finally:
+        first.close()
+    second = job_journal.Journal()
+    second.open()
+    try:
+        assert second.get(running["id"],org)["status"] == "failed"
+        assert second.get(queued["id"],org)["status"] == "queued"
+        assert second.claim()[0] == queued["id"]
+        with pytest.raises(RuntimeError, match="lost ownership"):
+            first.finish(queued["id"],result)
+        # Invalid history data rolls back both the terminal result and history.
+        with pytest.raises(KeyError):
+            second.finish(queued["id"],{"feasible":True})
+        assert db.list_runs(org) == []
+        assert second.get(queued["id"],org)["status"] == "running"
+        second.finish(queued["id"],result)
+        second.finish(queued["id"],result)
+        assert second.get(queued["id"],org)["result"] == result
+        assert len(db.list_runs(org)) == 1
+        assert db.list_runs(other) == []
+        assert [x["id"] for x in second.list(other)] == [cancelled["id"]]
+        assert all("result" not in x for x in second.list(org))
+        # Cancellation before completion suppresses history even if a result arrives.
+        race = second.submit(org,request)
+        assert second.claim()[0] == race["id"]
+        assert second.cancel(race["id"],org)["status"] == "cancelling"
+        second.finish(race["id"],result)
+        assert second.get(race["id"],org)["status"] == "cancelled"
+        assert len(db.list_runs(org)) == 1
+    finally:
+        second.close()
+    third = job_journal.Journal()
+    third.open()
+    try:
+        assert third.get(queued["id"],org)["status"] == "succeeded"
+        assert len(db.list_runs(org)) == 1
+    finally:
+        third.close()
