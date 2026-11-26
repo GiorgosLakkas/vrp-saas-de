@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from app.services.storage import connect
+from app.services import lifecycle
 from app.services.security import enforce_actor, production
 
 ROLES = ("admin", "dispatcher", "viewer")
@@ -53,6 +54,8 @@ def create_account(organization_id, name, role):
         raise ValueError("Invalid account name or role")
     account_id = uuid4().hex
     with connect() as db:
+        lifecycle.begin_write(db)
+        lifecycle.organization(db, organization_id, lock=True, require_active=True)
         db.execute("INSERT INTO accounts(id,organization_id,name,role) VALUES (?,?,?,?)",
                    (account_id, organization_id, name.strip(), role))
     return account_id
@@ -68,6 +71,14 @@ def issue_key(account_id, days=7):
     token = "rp_" + secrets.token_urlsafe(32)
     key_id = uuid4().hex
     with connect() as db:
+        lifecycle.begin_write(db)
+        account = db.execute("SELECT organization_id FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if account is None:
+            raise HTTPException(404, "Account not found")
+        lifecycle.organization(db, account["organization_id"], lock=True, require_active=True)
+        active = db.execute("SELECT active FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if not active["active"]:
+            raise HTTPException(409, "Account is disabled")
         db.execute("INSERT INTO access_keys(id,account_id,token_digest,expires_at) VALUES (?,?,?,?)",
                    (key_id, account_id, digest(token), int(time.time()) + days * 86400))
     return key_id, token
@@ -85,7 +96,8 @@ def authenticate(token):
         row = db.execute("""
             SELECT a.id,a.organization_id,a.role FROM access_keys k
             JOIN accounts a ON a.id=k.account_id
-            WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1
+            JOIN organizations o ON o.id=a.organization_id
+            WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1 AND o.active=1
         """, (digest(token), int(time.time()))).fetchone()
     return Principal(row["organization_id"], row["id"], row["role"]) if row else None
 
@@ -118,7 +130,7 @@ def create_session(token):
                 db.execute('SELECT pg_advisory_xact_lock(?)', (SESSION_LOCK,))
             else:
                 db.execute('BEGIN IMMEDIATE')
-        row = db.execute("SELECT k.id,k.expires_at FROM access_keys k JOIN accounts a ON a.id=k.account_id WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1",
+        row = db.execute("SELECT k.id,k.expires_at FROM access_keys k JOIN accounts a ON a.id=k.account_id JOIN organizations o ON o.id=a.organization_id WHERE k.token_digest=? AND k.revoked=0 AND k.expires_at>? AND a.active=1 AND o.active=1",
                          (digest(token), now)).fetchone()
         if row is None:
             return None
@@ -143,7 +155,8 @@ def session_actor(token):
             SELECT a.id,a.organization_id,a.role FROM browser_sessions s
             JOIN access_keys k ON s.key_id=k.id
             JOIN accounts a ON k.account_id=a.id
-            WHERE s.token_digest=? AND s.expires_at>? AND k.expires_at>? AND k.revoked=0 AND a.active=1
+            JOIN organizations o ON o.id=a.organization_id
+            WHERE s.token_digest=? AND s.expires_at>? AND k.expires_at>? AND k.revoked=0 AND a.active=1 AND o.active=1
         """, (digest(token), now, now)).fetchone()
     return Principal(row["organization_id"], row["id"], row["role"]) if row else None
 

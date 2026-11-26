@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from app import db as history
-from app.services import storage
+from app.services import storage, lifecycle
 from app.services.jobs import now, TERMINAL
 
 LOCK = 11601302
@@ -108,6 +108,8 @@ class Journal:
 
     def submit(self, owner, payload, max_per_owner=None):
         with self.transaction() as db:
+            if owner is not None:
+                lifecycle.organization(db,owner,lock=True,require_active=True)
             queued = db.execute("SELECT COUNT(*) AS n FROM optimization_jobs WHERE status='queued'").fetchone()["n"]
             if queued >= 8:
                 raise HTTPException(503,"Optimization job queue full",headers={"Retry-After":"1"})

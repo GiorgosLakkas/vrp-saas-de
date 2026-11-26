@@ -385,3 +385,85 @@ def test_compute_allowance_atomic_across_backends(backend, monkeypatch):
     monkeypatch.setattr(entitlements,"period",lambda:"2026-11")
     assert entitlements.overview(a)["remaining_attempts"]==0
     assert entitlements.overview(None)["monthly_attempts"] is None
+
+
+def test_platform_operator_lifecycle_cross_backend(backend):
+    from app.services import auth, company, entitlements, job_journal, platform_admin as operator
+    from fastapi import HTTPException
+    label="test-operator"
+    a=operator.onboard("Alpha","Owner",plan="starter",operator_label=label)
+    b=operator.onboard("Beta","Owner",operator_label=label)
+    owner=a["organization_id"]
+    actor=auth.authenticate(a["token"])
+    session,_=auth.create_session(a["token"])
+    member=company.create_member(actor,"Dispatcher","dispatcher",7)
+    member_session,_=auth.create_session(member["token"])
+    entitlements.reserve(owner,2,1,"optimization")
+    entitlements.set_plan(owner,"growth",operator_label=label)
+    assert operator.detail(owner)["usage"]["remaining_attempts"]==599
+    assert "token" not in str(operator.detail(owner))
+    assert a["token"] not in str(operator.audit_log(owner))
+    page=operator.list_companies(limit=1)
+    second=operator.list_companies(after=page["next_after"],limit=1)
+    assert {page["companies"][0]["id"],second["companies"][0]["id"]}=={owner,b["organization_id"]}
+    assert second["next_after"] is None
+    with pytest.raises(HTTPException) as error:
+        operator.disable_account(owner,b["account_id"],operator_label=label)
+    assert error.value.status_code==404
+    with pytest.raises(HTTPException):
+        operator.revoke_account_key(owner,a["account_id"],b["key_id"],operator_label=label)
+    journal=job_journal.Journal()
+    journal.open()
+    try:
+        request={"orders":[{"id":"A"}],"depot":{}}
+        running=journal.submit(owner,request)
+        assert journal.claim()[0]==running["id"]
+        queued=journal.submit(owner,request)
+        other=journal.submit(b["organization_id"],request)
+        assert operator.set_active(owner,False,operator_label=label)=={"active":False,"cancelled_queued":1}
+        assert journal.get(queued["id"],owner)["status"]=="cancelled"
+        assert journal.get(running["id"],owner)["status"]=="running"
+        assert journal.get(other["id"],b["organization_id"])["status"]=="queued"
+        for attempt in (
+            lambda:journal.submit(owner,request),
+            lambda:entitlements.reserve(owner,1,1,"optimization"),
+            lambda:company.create_member(actor,"New","viewer",1),
+            lambda:auth.issue_key(a["account_id"]),
+            lambda:operator.issue_account_key(owner,a["account_id"],operator_label=label),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                attempt()
+            assert exc.value.status_code==403
+        assert auth.authenticate(a["token"]) is None
+        assert auth.authenticate(member["token"]) is None
+        assert auth.create_session(a["token"]) is None
+        assert auth.session_actor(session) is None
+        assert auth.session_actor(member_session) is None
+        assert auth.authenticate(b["token"]) is not None
+        operator.set_active(owner,True,operator_label=label)
+        assert auth.authenticate(a["token"]) is None
+        assert auth.session_actor(session) is None
+        fresh=operator.issue_account_key(owner,a["account_id"],operator_label=label)
+        assert auth.authenticate(fresh["token"]).organization_id==owner
+        new_session,_=auth.create_session(fresh["token"])
+        operator.revoke_account_key(owner,a["account_id"],fresh["key_id"],operator_label=label)
+        assert auth.session_actor(new_session) is None
+        replacement=operator.provision_account(owner,"Replacement",operator_label=label)
+        assert auth.authenticate(replacement["token"]).role=="admin"
+        operator.disable_account(owner,replacement["account_id"],operator_label=label)
+        assert auth.authenticate(replacement["token"]) is None
+        assert entitlements.overview(owner)["optimization_attempts"]==1
+        assert {"company_created","plan_changed","company_suspended","company_resumed",
+                "account_disabled","key_issued","key_revoked"} <= {r["action"] for r in operator.audit_log(owner)}
+    finally:
+        journal.close()
+
+
+def test_operator_onboarding_is_atomic_on_invalid_input(backend):
+    from app.services import platform_admin as operator
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException):
+        operator.onboard("Invalid","Owner",days=0,operator_label="test")
+    with pytest.raises(ValueError):
+        operator.onboard("Invalid","Owner",operator_label="")
+    assert operator.list_companies()["companies"]==[]

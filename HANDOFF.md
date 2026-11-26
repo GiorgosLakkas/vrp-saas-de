@@ -750,3 +750,15 @@ runtime failure/cancellation/queue refusal. Dashboard Insights displays
 allowance. No billing, invoices, payment processing or pricing commitment.
 Back up before migration; all CI checks required before merge. Real-road
 capacity remains unverified.
+
+
+## Sprint 14B — platform operator (pending CI)
+
+Schema 8 adds company suspension and operator audit. Use
+python -m app.services.platform_admin --help and docs/SPRINT14B.md.
+Privileged host CLI only: onboard, list/show, plan assignment, suspend/resume,
+account provisioning/disable, key issue/revoke and audit. Suspension revokes
+credentials, deletes sessions and cancels queued durable work; already running
+work may finish. Resume requires new keys. Data and usage remain intact.
+No customer-facing operator endpoint or paid services. Back up before schema
+migration; all CI checks required. Next 14C: export/deletion/retention.
