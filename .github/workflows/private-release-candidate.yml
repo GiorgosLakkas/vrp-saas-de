@@ -1,0 +1,36 @@
+name: RoutePilot private release candidate
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  source-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require main branch
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify exact main revision CI evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release_evidence.py --output dist/ci-evidence.json
+      - name: Create private source candidate
+        run: |
+          python scripts/package_release.py --commit "$GITHUB_SHA" --output "dist/routepilot-source-$GITHUB_SHA.zip" > dist/package-summary.json
+          cd dist
+          sha256sum "routepilot-source-$GITHUB_SHA.zip" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: routepilot-private-source-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

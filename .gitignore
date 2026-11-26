@@ -23,3 +23,13 @@ __pycache__/
 
 # Never publish disposable test TLS private keys.
 tests/integration/.tls-fixture/
+
+
+# Local customer exports, generated release packages and measurement reports.
+/exports/
+/dist/
+/reports/
+/benchmark-results/
+/reference-results/
+/vrp-scaffold-beta.zip
+/data/

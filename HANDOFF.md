@@ -786,3 +786,19 @@ ROUTEPILOT_SUPPORT_EMAIL and explicit copy-only allowlisted technical
 summary. Removed obsolete price previews; no active billing or support SLA.
 Legal notice remains draft. No schema/solver changes or paid services.
 All CI checks required. Next 14E: release packaging and readiness gates.
+
+
+## Sprint 14E — release packaging and launch readiness (pending CI)
+
+See README.md and docs/SPRINT14E.md. Source-only packaging reads exact Git
+blobs and records commit/file hashes; refuses unexpected tracked paths.
+Regression now runs on main. Manual private-release-candidate workflow
+requires all five exact-main push jobs green, creates a private source ZIP
+and CI evidence, and does not deploy, tag or approve launch. Run it on main
+after merge. Real Bavaria workflow had not been dispatched at review.
+Real-road/soak evidence, production hosting, dependency/security review,
+backup drills, provider/legal approvals, route-currentness and customer
+acceptance, support and paid commercial policy remain separate gates.
+No schema, solver or paid infrastructure changes. Sprint 14 engineering
+closure requires green CI; actual release evidence and launch sign-off
+remain outstanding.

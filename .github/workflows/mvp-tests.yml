@@ -1,7 +1,7 @@
 name: RoutePilot regression and benchmark smoke
 on:
   push:
-    branches: ['feature/sprint8-beta-2026-11']
+    branches: [main, 'feature/sprint8-beta-2026-11']
   pull_request:
   workflow_dispatch:
 jobs:
@@ -63,19 +63,9 @@ jobs:
           name: sprint10-benchmark-smokes
           path: benchmark-results/
           retention-days: 30
-      - name: Package complete beta repository
+      - name: Package committed source only
         if: success()
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile, ZIP_DEFLATED
-          blocked = {'.git','.venv','.pytest_cache','__pycache__',
-                     '.mypy_cache','osrm-data','data','benchmark-results','reports'}
-          with ZipFile('vrp-scaffold-beta.zip','w',ZIP_DEFLATED) as archive:
-              for f in sorted(Path('.').rglob('*')):
-                  if f.is_file() and not any(part in blocked for part in f.parts) and f.name != 'vrp-scaffold-beta.zip':
-                      archive.write(f, f.as_posix())
-          PY
+        run: python scripts/package_release.py --output vrp-scaffold-beta.zip
       - uses: actions/upload-artifact@v4
         if: success()
         with:

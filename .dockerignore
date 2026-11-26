@@ -11,3 +11,13 @@ backups/
 
 # Never publish disposable test TLS private keys.
 tests/integration/.tls-fixture/
+
+
+exports/
+dist/
+reports/
+benchmark-results/
+reference-results/
+osrm-data/
+vrp-scaffold-beta.zip
+app/static/vendor/
