@@ -467,3 +467,138 @@ def test_operator_onboarding_is_atomic_on_invalid_input(backend):
     with pytest.raises(ValueError):
         operator.onboard("Invalid","Owner",operator_label="")
     assert operator.list_companies()["companies"]==[]
+
+
+def test_tenant_data_lifecycle_cross_backend(backend,tmp_path):
+    import json
+    import stat
+    from fastapi import HTTPException
+    from app.services import auth, company, entitlements, job_journal, planning, data_lifecycle as privacy
+    from app.services import platform_admin as operator
+
+    a=operator.onboard("Alpha private","Admin A",operator_label="operator-private")
+    b=operator.onboard("Beta private","Admin B",operator_label="operator-private")
+    owner,other=a["organization_id"],b["organization_id"]
+    actor=auth.authenticate(a["token"])
+    member=company.create_member(actor,"Member A","dispatcher",7)
+    session,_=auth.create_session(a["token"])
+    auth.create_session(b["token"])
+    entitlements.reserve(owner,2,1,"optimization")
+    entitlements.reserve(other,1,1,"evaluation")
+    draft={"depot":{"address":"ALPHA-ADDRESS"},"orders":[],"vehicles":[]}
+    for org,name in ((owner,"ALPHA"),(other,"BETA"),(None,"LOCAL")):
+        db.add_profile(name,{"address":name},[],{},organization_id=org)
+        planning.create_scenario(org,name,draft if org==owner else {"depot":{"address":name}})
+    request={"depot":{"address":"ALPHA-ADDRESS"},"orders":[{"id":"A"}]}
+    result={"initial_distance_km":10,"optimized_distance_km":8,
+            "savings_percent":20,"feasible":True,"routes":[]}
+    old=db.add_run("ALPHA old",request,result,organization_id=owner)
+    recent=db.add_run("ALPHA recent",request,result,organization_id=owner)
+    bad=db.add_run("ALPHA malformed",request,result,organization_id=owner)
+    other_run=db.add_run("BETA",{"orders":[{"id":"B"}]},result,organization_id=other)
+    local=db.add_run("LOCAL",{"orders":[]},result)
+    journal=job_journal.Journal()
+    journal.open()
+    try:
+        finished=journal.submit(owner,request)
+        assert journal.claim()[0]==finished["id"]
+        journal.finish(finished["id"],result)
+        waiting=journal.submit(owner,request)
+        other_job=journal.submit(other,{"orders":[{"id":"B"}]})
+        with storage.connect() as conn:
+            conn.execute("UPDATE optimization_runs SET created_at=? WHERE id IN (?,?,?,?)",
+                         ("2020-01-01T12:00:00+00:00",old,other_run,local,recent))
+            conn.execute("UPDATE optimization_runs SET created_at=? WHERE id=?",
+                         ("2020-01-02T00:00:00+00:00",recent))
+            conn.execute("UPDATE optimization_runs SET created_at=? WHERE id=?",
+                         ("not-a-date",bad))
+            conn.execute("UPDATE optimization_jobs SET finished_at=? WHERE id=?",
+                         ("2020-01-01T12:00:00.123456+00:00",finished["id"]))
+        info=privacy.inspect(owner)
+        assert info["active"] and info["outstanding_durable_jobs"]==1
+        assert info["row_counts"]["accounts"]==2
+        assert info["row_counts"]["browser_sessions"]==1
+        path=tmp_path/"export.json"
+        privacy.export_company(owner,path)
+        raw=path.read_text()
+        data=json.loads(raw)
+        assert data["organization"]["id"]==owner
+        assert data["format_version"]==1
+        assert len(data["accounts"])==2 and len(data["optimization_jobs"])==2
+        assert len(data["company_audit"])==1
+        assert data["planning_scenarios"][0]["payload"]==draft
+        assert all("request" in r and "response" in r for r in data["optimization_runs"])
+        for private in (a["token"],b["token"],member["token"],auth.digest(a["token"]),
+                        auth.digest(session),session,other,"BETA","LOCAL","operator-private"):
+            assert private not in raw
+        assert "token_digest" not in raw and "browser_sessions" not in data and "platform_audit" not in data
+        if os.name=="posix":
+            assert stat.S_IMODE(path.stat().st_mode)==0o600
+        with pytest.raises(FileExistsError):
+            privacy.export_company(owner,path)
+        assert path.read_text()==raw
+        preview=privacy.retention(owner,"2020-01-02")
+        assert preview["eligible"]=={"optimization_runs":1,"optimization_jobs":1}
+        assert db.get_run(old,owner)
+        with pytest.raises(RuntimeError,match="supervisor is active"):
+            privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+        with pytest.raises(RuntimeError,match="supervisor is active"):
+            privacy.erase_company(owner,confirm=owner,offline=True)
+    finally:
+        journal.close()
+
+    with pytest.raises(ValueError):
+        privacy.retention(owner,"2020-01-02",apply=True,confirm=other,offline=True,operator_label="test")
+    with pytest.raises(ValueError):
+        privacy.erase_company(owner,confirm=owner,offline=False)
+    with pytest.raises(HTTPException) as active:
+        privacy.erase_company(owner,confirm=owner,offline=True)
+    assert active.value.status_code==409
+    applied=privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    assert applied["deleted"]=={"optimization_runs":1,"optimization_jobs":1}
+    assert db.get_run(old,owner) is None
+    assert db.get_run(recent,owner) and db.get_run(bad,owner)
+    assert db.get_run(other_run,other) and db.get_run(local)
+    assert len(planning.list_scenarios(owner))==1
+    assert entitlements.overview(owner)["optimization_attempts"]==1
+    assert privacy.inspect(owner)["outstanding_durable_jobs"]==1
+
+    operator.set_active(owner,False,operator_label="test")
+    # A stale unfinished row must block deletion even when the supervisor is offline.
+    with storage.connect() as conn:
+        conn.execute("UPDATE optimization_jobs SET status='running',finished_at=NULL WHERE id=?",(waiting["id"],))
+    with pytest.raises(HTTPException,match="Outstanding"):
+        privacy.erase_company(owner,confirm=owner,offline=True)
+    with storage.connect() as conn:
+        conn.execute("UPDATE optimization_jobs SET status='cancelled',finished_at=? WHERE id=?",
+                     ("2020-01-03T00:00:00+00:00",waiting["id"]))
+    before=privacy.inspect(owner)["row_counts"]
+    other_before=privacy.inspect(other)["row_counts"]
+    receipt=privacy.erase_company(owner,confirm=owner,offline=True)
+    assert receipt["deleted_rows"]==before
+    assert receipt["deleted_rows"]["organizations"]==1
+    assert receipt["scope"]=="configured application database only"
+    with pytest.raises(HTTPException) as missing:
+        privacy.inspect(owner)
+    assert missing.value.status_code==404
+    assert auth.authenticate(a["token"]) is None
+    assert auth.authenticate(b["token"]) is not None
+    assert privacy.inspect(other)["row_counts"]==other_before
+    assert db.get_run(local) and len(db.list_profiles())==1
+    assert len(planning.list_scenarios(None))==1
+    with storage.connect() as conn:
+        assert all(v==0 for v in privacy._counts(conn,owner).values())
+
+
+def test_tenant_erasure_rolls_back_on_unexpected_fk(backend):
+    from app.services import data_lifecycle as privacy, platform_admin as operator
+    a=operator.onboard("Protected","Admin",operator_label="test")
+    owner=a["organization_id"]
+    operator.set_active(owner,False,operator_label="test")
+    with storage.connect() as conn:
+        conn.execute("CREATE TABLE unexpected_reference (owner TEXT REFERENCES organizations(id))")
+        conn.execute("INSERT INTO unexpected_reference(owner) VALUES (?)",(owner,))
+    before=privacy.inspect(owner)["row_counts"]
+    with pytest.raises(Exception):
+        privacy.erase_company(owner,confirm=owner,offline=True)
+    assert privacy.inspect(owner)["row_counts"]==before
