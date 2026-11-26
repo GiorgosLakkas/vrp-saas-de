@@ -10,7 +10,7 @@ import argparse
 import json
 
 from fastapi import HTTPException
-from app.services import storage
+from app.services import storage, lifecycle
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,7 @@ def reserve(owner, orders, vehicles, kind):
     with storage.connect() as db:
         if not db.postgres:
             db.execute("BEGIN IMMEDIATE")
-        name=_row(db,owner,lock=True)
+        name=lifecycle.organization(db,owner,lock=True,require_active=True)['plan']
         plan=PLANS[name]
         if orders>plan.max_orders or vehicles>plan.max_vehicles:
             raise HTTPException(403,"Company plan order or vehicle limit exceeded")
@@ -93,14 +93,16 @@ def reserve(owner, orders, vehicles, kind):
                    (owner,month,int(kind=="optimization"),int(kind=="evaluation")))
 
 
-def set_plan(owner, name):
+def set_plan(owner, name, operator_label='legacy-cli'):
     if name not in PLANS:
         raise ValueError("Unknown plan")
     with storage.connect() as db:
         if not db.postgres:
             db.execute("BEGIN IMMEDIATE")
-        _row(db,owner,lock=True)
-        db.execute("UPDATE organizations SET plan=? WHERE id=?",(name,owner))
+        old=lifecycle.organization(db,owner,lock=True)["plan"]
+        if old!=name:
+            db.execute("UPDATE organizations SET plan=? WHERE id=?",(name,owner))
+            lifecycle.audit(db,owner,operator_label,"plan_changed",detail=old+" -> "+name)
 
 
 def main():
