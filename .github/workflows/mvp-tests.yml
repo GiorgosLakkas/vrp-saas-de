@@ -31,6 +31,10 @@ jobs:
           PY
       - name: Run all Python tests
         run: pytest -v
+      - name: Sprint 13F exact demo latency and feasibility smoke
+        run: |
+          python -m benchmarks.demo_latency --orders 60 --repeats 2 --budget 10 \
+            --require-demo-success --output benchmark-results/demo-latency.json
       - name: Sprint 10E in-process API concurrency smoke
         run: |
           python -m benchmarks.api_load \
