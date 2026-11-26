@@ -134,6 +134,20 @@ def _revoke_account(db,account):
     db.execute("DELETE FROM browser_sessions WHERE key_id IN (SELECT id FROM access_keys WHERE account_id=?)",(account,))
 
 
+def revoke_account_key(owner,account,key,*,operator_label):
+    with storage.connect() as db:
+        lifecycle.begin_write(db)
+        lifecycle.organization(db,owner,lock=True)
+        _account(db,owner,account)
+        row=db.execute("SELECT revoked FROM access_keys WHERE id=? AND account_id=?",(key,account)).fetchone()
+        if row is None:
+            raise HTTPException(404,"Key not found")
+        if not row["revoked"]:
+            db.execute("UPDATE access_keys SET revoked=1 WHERE id=?",(key,))
+            db.execute("DELETE FROM browser_sessions WHERE key_id=?",(key,))
+            lifecycle.audit(db,owner,operator_label,"key_revoked",key)
+
+
 def disable_account(owner,account,*,operator_label):
     with storage.connect() as db:
         lifecycle.begin_write(db)
@@ -208,6 +222,10 @@ def main():
         s.add_argument("account_id")
         if cmd=="issue-key":
             s.add_argument("--days",type=int,default=7)
+    revoke=sub.add_parser("revoke-key")
+    revoke.add_argument("organization_id")
+    revoke.add_argument("account_id")
+    revoke.add_argument("key_id")
     args=p.parse_args()
     read_only=args.command in ("list","show","audit")
     if not read_only and not args.actor:
@@ -231,6 +249,9 @@ def main():
             result=provision_account(args.organization_id,args.name,args.role,args.days,operator_label=args.actor)
         elif command=="issue-key":
             result=issue_account_key(args.organization_id,args.account_id,args.days,operator_label=args.actor)
+        elif command=="revoke-key":
+            revoke_account_key(args.organization_id,args.account_id,args.key_id,operator_label=args.actor)
+            result={"revoked":True}
         else:
             disable_account(args.organization_id,args.account_id,operator_label=args.actor)
             result={"disabled":True}
