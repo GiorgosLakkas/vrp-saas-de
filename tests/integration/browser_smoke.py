@@ -90,6 +90,8 @@ def main(base='http://localhost:8000', *, test_tls=False):
         expect(page.locator("#roiKpi")).to_have_text("—")
         page.locator("#openInsights").click()
         expect(page.locator("#insightsSummary")).to_contain_text("Retained attempts")
+        expect(page.locator("#subscriptionSummary")).to_contain_text("Pilot")
+        expect(page.locator("#subscriptionSummary")).to_contain_text("1999 / 2000")
         expect(page.locator("#insightsGroups")).to_contain_text("OSRM matrix")
         expect(page.locator("#onboardingList")).to_contain_text("Plan saved")
         page.locator("#costRate").fill("0.45")

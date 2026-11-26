@@ -737,3 +737,16 @@ warm tests were fast but no measured phase breakdown was available.
 Do not assume the original 80-second symptom has been resolved.
 Pre-warmed worker reuse and matrix caching are deferred until evidence.
 No solver/schema changes or production latency guarantees.
+
+
+## Sprint 14A — commercial entitlements (pending CI)
+
+See docs/SPRINT14A.md. Schema 7 introduces operator-assigned plans and
+tenant-scoped UTC monthly compute attempt counters. Existing/new companies
+default to Pilot; local mode remains unmetered. Authenticated compute admission
+enforces order/vehicle caps and monthly allowance across synchronous and
+asynchronous optimization and manual evaluation. Attempts count even on
+runtime failure/cancellation/queue refusal. Dashboard Insights displays
+allowance. No billing, invoices, payment processing or pricing commitment.
+Back up before migration; all CI checks required before merge. Real-road
+capacity remains unverified.
