@@ -120,6 +120,17 @@ def inspect(owner):
                 "outstanding_durable_jobs":_outstanding(db,owner),"row_counts":_counts(db,owner)}
 
 
+def verify_erased(owner):
+    """Check a deletion receipt's organization ID against a restored database."""
+    _owner(owner)
+    with _snapshot() as db:
+        counts=_counts(db,owner)
+        if any(counts.values()):
+            raise RuntimeError("Organization data still exists; reconcile deletion before service resumes")
+        return {"organization_id":owner,"absent":True,
+                "scope":"configured application database only"}
+
+
 def _decode(row):
     result=dict(row)
     for key in tuple(result):
@@ -233,7 +244,7 @@ def erase_company(owner,*,confirm,offline):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="command",required=True)
-    for name in ("inspect","export","retention","erase"):
+    for name in ("inspect","export","retention","erase","verify-erased"):
         cmd=sub.add_parser(name)
         cmd.add_argument("organization_id")
         if name=="export":
@@ -249,6 +260,8 @@ def main():
     try:
         if args.command=="inspect":
             result=inspect(args.organization_id)
+        elif args.command=="verify-erased":
+            result=verify_erased(args.organization_id)
         elif args.command=="export":
             result=export_company(args.organization_id,args.destination)
         elif args.command=="retention":
