@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from app.services.auth import Principal, digest
 from app.services.storage import connect
+from app.services import lifecycle
 
 MEMBER_ROLES = ("dispatcher", "viewer")
 MAX_MEMBERS = 100
@@ -29,6 +30,7 @@ def admin_transaction(actor: Principal, *, write=False):
                 db.execute("SELECT pg_advisory_xact_lock(?)", (ADMIN_LOCK,))
             else:
                 db.execute("BEGIN IMMEDIATE")
+        lifecycle.organization(db, actor.organization_id, lock=write, require_active=True)
         admin = db.execute(
             "SELECT id FROM accounts WHERE id=? AND organization_id=? AND role='admin' AND active=1",
             (actor.account_id, actor.organization_id),
