@@ -573,11 +573,16 @@ def test_tenant_data_lifecycle_cross_backend(backend,tmp_path):
         conn.execute("UPDATE optimization_jobs SET status='cancelled',finished_at=? WHERE id=?",
                      ("2020-01-03T00:00:00+00:00",waiting["id"]))
     before=privacy.inspect(owner)["row_counts"]
+    with pytest.raises(RuntimeError,match="still exists"):
+        privacy.verify_erased(owner)
     other_before=privacy.inspect(other)["row_counts"]
     receipt=privacy.erase_company(owner,confirm=owner,offline=True)
     assert receipt["deleted_rows"]==before
     assert receipt["deleted_rows"]["organizations"]==1
     assert receipt["scope"]=="configured application database only"
+    assert privacy.verify_erased(owner)["absent"] is True
+    with pytest.raises(RuntimeError,match="still exists"):
+        privacy.verify_erased(other)
     with pytest.raises(HTTPException) as missing:
         privacy.inspect(owner)
     assert missing.value.status_code==404
