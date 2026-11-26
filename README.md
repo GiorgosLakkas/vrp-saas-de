@@ -1,0 +1,64 @@
+# RoutePilot DE
+
+Private beta route-planning software for small delivery fleets. The solver
+uses HiGHS (highspy), Numba and asymmetric matrices supplied by OSRM or a
+clearly labeled offline estimate. The German/English dispatcher supports
+heterogeneous vehicles, delivery windows, modeled working-time breaks,
+saved scenarios, manual route evaluation and driver manifests.
+
+**Status: engineering release candidate preparation, not a public launch.**
+Real-road performance, deployment, legal review and customer acceptance
+remain separate gates. No billing is enabled. See [release readiness](docs/SPRINT14E.md).
+
+## Run locally (macOS/Linux, Python 3.11)
+
+From a trusted clone:
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+ROUTEPILOT_AUTH_MODE=local ROUTEPILOT_WORKER_MODE=thread ROUTEPILOT_JOB_STORE=memory OSRM_BASE_URL="" python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open http://localhost:8000 once application startup completes. Load the
+60-stop demo. First startup may compile solver kernels; offline routing
+is for development and estimates only. Local mode is unowned/unmetered,
+not a secure multi-company deployment. Use synthetic data.
+
+For authenticated local beta testing, install Node.js/npm and build the
+browser assets with `bash scripts/build_frontend.sh`. Provision an isolated
+demo organization (the command prints a one-time access key):
+
+```bash
+python -m app.services.platform_admin --actor owner onboard "Demo Logistics" "Administrator" --plan pilot
+```
+
+Stop the previous server first. Use the same database configuration:
+
+```bash
+ROUTEPILOT_AUTH_MODE=required ROUTEPILOT_WORKER_MODE=isolated ROUTEPILOT_JOB_STORE=durable ROUTEPILOT_PUBLIC_ORIGIN=http://localhost:8000 OSRM_BASE_URL="" python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Sign in with the generated key. Keep keys private. To run actual Upper
+Bavaria road routing locally, use Docker and the procedure in
+[SPRINT13D](docs/SPRINT13D.md); road graph preparation needs disk and memory.
+Docker uses a separate database volume unless explicitly configured.
+
+## Verify and operate
+
+- `python -m pytest -q`: local regression tests (PostgreSQL-specific cases
+  need an explicitly configured disposable test database).
+- `python -m benchmarks.demo_latency --orders 60 --repeats 2 --budget 3.5`:
+  offline performance comparison using disposable databases.
+- [Operations and backup](docs/SPRINT13C.md)
+- [Production acceptance and human gates](docs/SPRINT13E.md)
+- [Plans and usage](docs/SPRINT14A.md)
+- [Operator administration](docs/SPRINT14B.md)
+- [Tenant export, retention and deletion](docs/SPRINT14C.md)
+- [Customer help and support](docs/SPRINT14D.md)
+- [Private candidate packaging and launch checklist](docs/SPRINT14E.md)
+
+Do not use disposable test TLS certificates, test credentials or the
+development Compose defaults for a public deployment. Never commit real
+customer data, exports, backups, credentials or production configuration.
