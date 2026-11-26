@@ -448,7 +448,7 @@ async def _optimize(
         )
         if isolated:
             state, initial_distance = await _execute_isolated(
-                "fixed", fixed_args, fixed_kwargs, remaining,
+                "fixed", fixed_args, fixed_kwargs, remaining, timings,
             )
         else:
             engine = SolverEngine(*fixed_args, **fixed_kwargs)
