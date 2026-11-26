@@ -762,3 +762,17 @@ credentials, deletes sessions and cancels queued durable work; already running
 work may finish. Resume requires new keys. Data and usage remain intact.
 No customer-facing operator endpoint or paid services. Back up before schema
 migration; all CI checks required. Next 14C: export/deletion/retention.
+
+
+## Sprint 14C — tenant data lifecycle (pending CI)
+
+See docs/SPRINT14C.md and python -m app.services.data_lifecycle --help.
+Operator-only inspect/export, retention preview/apply, offline erasure and
+verify-erased. Versioned private exports omit credential digests, sessions
+and internal platform audit. Date retention only affects runs/terminal jobs.
+Deletion requires suspension, no unfinished durable jobs, exact ID
+confirmation and verified maintenance window. Durable lease prevents
+concurrent supervisor; operator must stop all other writers. External
+receipts and backup reconciliation required. Logical deletion only, not
+physical wiping or GDPR certification. No schema change or paid services.
+Next 14D: commercial UX and support.
