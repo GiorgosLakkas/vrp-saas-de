@@ -142,7 +142,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <button type="button" data-modal="privacy" data-i18n="privacy">Datenschutz (DSGVO)</button>
 <button type="button" data-modal="plans" data-i18n="plans">Preise</button></nav></footer>
 <dialog id="insightsDialog" class="rp-dialog" aria-labelledby="insightsHeading"><div class="dialog-head"><h2 id="insightsHeading">Kennzahlen</h2><button id="closeInsights" type="button" class="dialog-close" aria-label="Close">×</button></div>
-<p id="insightsIntro" class="section-note"></p><div id="insightsSummary" class="history-list" aria-live="polite"></div>
+<h3 id="subscriptionHeading">Tarif & Nutzung</h3><p id="subscriptionNote" class="section-note"></p><div id="subscriptionSummary" class="history-list" aria-live="polite"></div><div class="section-divider"></div><p id="insightsIntro" class="section-note"></p><div id="insightsSummary" class="history-list" aria-live="polite"></div>
 <div class="section-divider"></div><h3 id="comparisonHeading">Streckenvergleich</h3><p id="comparisonNote" class="section-note"></p><div id="insightsGroups" class="history-list"></div>
 <div class="section-divider"></div><h3 id="costHeading">Kostenannahmen</h3><p id="costNote" class="section-note"></p>
 <div class="input-grid"><label><span id="costRateLabel" class="form-label">Variable Kosten €/km</span><input id="costRate" type="number" min="0" max="100" step="any" class="field" placeholder="—"></label>
@@ -636,7 +636,7 @@ const insightWords={
  de:{heading:'Kennzahlen',intro:'Auswertung der letzten gespeicherten Optimierungsversuche (max. 25). Keine tatsächlich gefahrenen Touren.',comparison:'Streckenvergleich',compareNote:'Nur vollständig bediente, modelliert machbare Pläne mit positiver Startstrecke. Vergleich mit der Startlösung des Solvers, nicht mit früher gefahrenen Touren. Mehrfachberechnungen können denselben Auftrag enthalten.',cost:'Kostenannahmen',costNote:'Nur für die aktuelle vollständige, machbare Berechnung. Annahmen gelten bis zum Neuladen der Seite. Keine geschätzten Arbeitsstunden, Fixkosten oder Abonnementkosten enthalten.',rate:'Variable Kosten (€/km)',repeat:'Wiederholungen pro Monat (1–31)',onboarding:'Erste Schritte',onboardNote:'Checkliste für die aktuelle Planung und gespeicherte Aktivitäten.',attempts:'Gespeicherte Versuche',full:'Vollständig bedient & machbar',other:'Nicht vollständig oder nicht machbar',unknown:'Unbekannter Status',excluded:'Vom Streckenvergleich ausgeschlossen',runtime:'Median Rechenzeit (ms)',osrm:'OSRM-Matrix',fallback:'Offline-Schätzung',count:'Vergleichbare Versuche',initial:'Startlösung',optimized:'Optimierte Strecke',change:'Modellierte Streckenänderung (Ersparnis)',empty:'Keine vergleichbaren Versuche',noData:'Noch keine Auswertung geladen',noEstimate:'Keine belastbare Modellschätzung für den aktuellen Plan',enter:'Eigene Kosten und Wiederholungen eingeben',perPlan:'Pro Berechnung',monthly:'Modelliert pro Monat',estimate:'Schätzung, keine realisierte Ersparnis',orders:'Aufträge im aktuellen Plan',fleet:'Fahrzeug im aktuellen Plan',profile:'Flottenprofil gespeichert',draft:'Plan gespeichert',run:'Vollständige machbare Berechnung gespeichert',done:'Erledigt',todo:'Offen',refresh:'Aktualisieren',error:'Auswertung konnte nicht geladen werden',close:'Schließen'},
  en:{heading:'Business insights',intro:'Analysis of the most recent retained optimization attempts (up to 25). Not actual driven routes.',comparison:'Distance comparison',compareNote:'Only fully served, modeled-feasible plans with a positive initial distance. Compared with the solver initial solution, not previously driven routes. Repeated calculations may include the same orders.',cost:'Cost assumptions',costNote:'For the current complete, feasible calculation only. Assumptions last until page reload. No estimated labor hours, fixed costs or subscription charges included.',rate:'Variable cost (€/km)',repeat:'Repetitions per month (1–31)',onboarding:'Getting started',onboardNote:'Checklist based on the current plan and saved activity.',attempts:'Retained attempts',full:'Fully served & feasible',other:'Incomplete or infeasible',unknown:'Unknown outcome',excluded:'Excluded from distance comparison',runtime:'Median solve time (ms)',osrm:'OSRM matrix',fallback:'Offline estimate',count:'Comparable attempts',initial:'Initial solution',optimized:'Optimized distance',change:'Modeled distance change (saving)',empty:'No comparable attempts',noData:'No insights loaded yet',noEstimate:'No valid modeled estimate for the current plan',enter:'Enter your own costs and repetitions',perPlan:'Per calculation',monthly:'Modeled per month',estimate:'Estimate, not realized savings',orders:'Orders in the current plan',fleet:'Vehicle in the current plan',profile:'Fleet profile saved',draft:'Plan saved',run:'Complete feasible calculation saved',done:'Done',todo:'To do',refresh:'Refresh',error:'Could not load insights',close:'Close'}
 };
-let insightsData=null,insightsBusy=false,costResultSnapshot=null;
+let insightsData=null,insightsBusy=false,costResultSnapshot=null,subscriptionData=null;
 function iw(k){return insightWords[lang][k]||k}
 function insightLine(parent,label,value){const row=document.createElement('div');row.className='history-card';row.append(companyText('span',label),companyText('strong',String(value)));parent.append(row)}
 function money(v){return v.toLocaleString(lang==='de'?'de-DE':'en-GB',{style:'currency',currency:'EUR',maximumFractionDigits:2})}
@@ -656,7 +656,23 @@ function renderCost(){
  insightLine(preview,iw('perPlan'),money(per));insightLine(preview,iw('monthly'),money(month));
  preview.append(companyText('small',iw('estimate')+' · '+iw(result.matrix_source)));
 }
+function renderSubscription(){
+ const de=lang==='de',p=subscriptionData,el=$('subscriptionSummary');el.replaceChildren();
+ $('subscriptionHeading').textContent=de?'Tarif & Nutzung':'Plan & usage';
+ $('subscriptionNote').textContent=de?'Kalendermonat (UTC). Berechnungsversuche zählen auch bei Fehler, Abbruch oder voller Warteschlange. Keine Abrechnung.':'Calendar month (UTC). Compute attempts count even on failure, cancellation or a full queue. No billing.';
+ if(!p){el.append(companyText('p',de?'Nutzung nicht verfügbar.':'Usage unavailable.'));return}
+ const planNames={pilot:de?'Pilot':'Pilot',starter:'Starter',growth:'Growth',scale:'Scale',local:de?'Lokale Entwicklung':'Local development'};
+ insightLine(el,de?'Tarif':'Plan',planNames[p.plan]||p.plan);
+ insightLine(el,de?'Monat (UTC)':'Month (UTC)',p.period);
+ insightLine(el,de?'Aufträge je Berechnung':'Stops per calculation',p.max_orders);
+ insightLine(el,de?'Fahrzeuge je Berechnung':'Vehicles per calculation',p.max_vehicles);
+ if(p.monthly_attempts===null){insightLine(el,de?'Monatslimit':'Monthly allowance',de?'Nicht aktiv':'Not active');return}
+ insightLine(el,de?'Optimierungsversuche':'Optimization attempts',p.optimization_attempts);
+ insightLine(el,de?'Routenbewertungen':'Route evaluations',p.evaluation_attempts);
+ insightLine(el,de?'Verbleibend / Monatslimit':'Remaining / monthly allowance',p.remaining_attempts+' / '+p.monthly_attempts);
+}
 function renderInsights(){
+ renderSubscription();
  const labels={openInsights:'heading',configureCosts:'cost',insightsHeading:'heading',insightsIntro:'intro',comparisonHeading:'comparison',comparisonNote:'compareNote',costHeading:'cost',costNote:'costNote',costRateLabel:'rate',costRepeatLabel:'repeat',onboardingHeading:'onboarding',onboardingNote:'onboardNote',refreshInsights:'refresh'};
  for(const [id,key] of Object.entries(labels))$(id).textContent=iw(key);
  $('closeInsights').setAttribute('aria-label',iw('close'));$('refreshInsights').disabled=insightsBusy;
@@ -676,8 +692,8 @@ function renderInsights(){
 }
 async function refreshInsights(){
  if(insightsBusy)return;insightsBusy=true;renderInsights();$('insightsStatus').textContent='';
- try{const response=await fetch('/api/v1/insights',{cache:'no-store'});if(!response.ok)throw Error(response.status);insightsData=await response.json()}
- catch(e){insightsData=null;$('insightsStatus').textContent=iw('error')+' ('+e.message+')'}
+ try{const [response,subscription]=await Promise.all([fetch('/api/v1/insights',{cache:'no-store'}),fetch('/api/v1/subscription',{cache:'no-store'})]);subscriptionData=subscription.ok?await subscription.json():null;if(!response.ok)throw Error(response.status);insightsData=await response.json()}
+ catch(e){insightsData=null;subscriptionData=null;$('insightsStatus').textContent=iw('error')+' ('+e.message+')'}
  finally{insightsBusy=false;renderInsights()}
 }
 function showInsights(){if(!$('insightsDialog').open)$('insightsDialog').showModal();refreshInsights()}
