@@ -724,3 +724,16 @@ Review all checks before merging. The real Bavaria workflow has not run;
 hardware limits, longer soak, public deployment, recovery/monitoring and
 data protection sign-offs remain required before customer onboarding.
 No paid services, schema changes or solver changes.
+
+
+## Sprint 13F — performance (pending CI)
+
+See docs/SPRINT13F.md. Current-schema connections no longer acquire migration
+writer locks. Optimization results and the dashboard expose measured phase
+timings, browser request latency and queue wait. Run
+python -m benchmarks.demo_latency --orders 60 --repeats 2 --budget 3.5
+to compare thread/memory/durable with disposable databases. The user's
+warm tests were fast but no measured phase breakdown was available.
+Do not assume the original 80-second symptom has been resolved.
+Pre-warmed worker reuse and matrix caching are deferred until evidence.
+No solver/schema changes or production latency guarantees.
