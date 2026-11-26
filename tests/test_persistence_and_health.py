@@ -234,13 +234,21 @@ def test_ui_has_i18n_persistence_and_legal_elements():
     for token in (
         'id="profileSelect"', 'id="saveProfile"', 'id="deleteProfile"',
         'id="openHistory"', 'id="historyDialog"', 'id="infoDialog"',
-        'data-modal="imprint"', 'data-modal="privacy"', 'data-modal="plans"',
-        'id="betaRequest"', 'id="backendHealth"',
+        'data-modal="imprint"', 'data-modal="privacy"',
+        'id="footerUsage"', 'id="subscriptionSummary"', 'id="backendHealth"',
+        'id="footerHelp"', 'id="helpDialog"', 'id="contactSupport"',
+        'id="supportReport"', 'id="copySupport"',
         "/api/v1/profiles", "/api/v1/runs",
         "navigation_urls", "data-copy-leg", "'navigation_url'",
         "[PLATZHALTER", "window.print()",
     ):
         assert token in html, token
+    # Sprint 14D replaces speculative pricing and the placeholder contact flow.
+    assert 'data-modal="plans"' not in html
+    assert 'id="betaRequest"' not in html
+    assert "€79" not in html and "€179" not in html
+    assert "$(\'footerUsage\').onclick=showInsights" in html
+    assert "$(\'footerHelp\').onclick=showHelp" in html
 
 
 def test_script_and_compose_share_osrm_data_mount():
