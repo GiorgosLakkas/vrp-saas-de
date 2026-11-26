@@ -190,6 +190,32 @@ def _migrate(db):
     db.raw.commit()
 
 
+def _ensure_schema(db):
+    """Read current schema without taking the migration writer lock.
+
+    A missing or older schema still goes through the original serialized
+    migration path, which re-reads versions under its lock. Never cache a
+    successful check across connections or database replacements.
+    """
+    if db.postgres:
+        exists = db.execute("SELECT to_regclass('routepilot_schema_migrations') IS NOT NULL AS present").fetchone()["present"]
+    else:
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='routepilot_schema_migrations'").fetchone() is not None
+    if exists:
+        versions = [row["version"] for row in db.execute(
+            "SELECT version FROM routepilot_schema_migrations ORDER BY version"
+        ).fetchall()]
+        if len(versions) > SCHEMA_VERSION or versions != list(range(1, len(versions) + 1)):
+            raise RuntimeError("Unsupported RoutePilot database schema version")
+        if len(versions) == SCHEMA_VERSION:
+            # Release PostgreSQL's read transaction before the caller starts
+            # its own transaction / advisory locks.
+            db.raw.commit()
+            return
+    db.raw.rollback()
+    _migrate(db)
+
+
 @contextmanager
 def connect():
     url = database_url()
@@ -207,7 +233,7 @@ def connect():
         if not url:
             db.execute("PRAGMA busy_timeout=10000")
             db.execute("PRAGMA foreign_keys=ON")
-        _migrate(db)
+        _ensure_schema(db)
         yield db
         raw.commit()
     except BaseException:

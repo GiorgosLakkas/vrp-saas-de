@@ -41,6 +41,10 @@ def test_demo_optimization_end_to_end():
         response = client.post("/api/v1/optimize", json=demo)
     assert response.status_code == 200, response.text
     plan = response.json()
+    perf = plan["performance"]
+    assert perf["solver_mode"] == "thread"
+    assert perf["worker_startup_ms"] is None and perf["worker_active_ms"] is None
+    assert perf["pipeline_ms"] >= sum(perf[key] for key in ("matrix_ms","solver_wall_ms","route_details_ms","geometry_ms"))
     assert plan["feasible"] is True, plan["warnings"]
     assert plan["savings_percent"] > 0
     assert all(route["vehicle_id"] != "UNASSIGNED" for route in plan["routes"])

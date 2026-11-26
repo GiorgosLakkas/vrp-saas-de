@@ -17,12 +17,15 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from contextvars import ContextVar
 
 # Per API process; no distributed queue or cross-process admission control.
 _SLOTS = threading.BoundedSemaphore(2)
 STARTUP_TIMEOUT_SECONDS = 30.0
 READY = b"ROUTEPILOT_READY\n"
 logger = logging.getLogger(__name__)
+# A request-local collector; no cross-job or tenant state is retained.
+worker_timings = ContextVar("worker_timings", default=None)
 
 
 class WorkerError(RuntimeError):
@@ -45,6 +48,8 @@ async def _supervise(argv, *, execution_seconds, startup_seconds, env=None):
     """Wait for readiness, then enforce the separate active process deadline."""
     if not all(math.isfinite(t) and t > 0 for t in (execution_seconds, startup_seconds)):
         raise ValueError("Worker deadlines must be positive and finite")
+    timings = worker_timings.get()
+    startup_started = time.perf_counter()
     proc = None
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -67,10 +72,15 @@ async def _supervise(argv, *, execution_seconds, startup_seconds, env=None):
         if ready != READY:
             logger.warning("Solver worker exited before readiness (return code %s)", proc.returncode)
             raise WorkerError("Solver worker did not become ready")
+        if timings is not None:
+            timings["worker_startup_ms"] = (time.perf_counter() - startup_started) * 1000
+        active_started = time.perf_counter()
         try:
             await asyncio.wait_for(proc.communicate(b"1"), execution_seconds)
         except asyncio.TimeoutError as exc:
             raise WorkerTimeout("Solver worker execution timed out") from exc
+        if timings is not None:
+            timings["worker_active_ms"] = (time.perf_counter() - active_started) * 1000
         if proc.returncode != 0:
             logger.warning("Solver worker exited with return code %s", proc.returncode)
             raise WorkerError("Solver worker exited unsuccessfully")

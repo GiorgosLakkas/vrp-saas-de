@@ -44,7 +44,7 @@ from app.services.geocoding import geocode_address, GeocodingError
 from app.services.navigation import google_maps_leg_urls
 from app.services.overflow import plan_heterogeneous_overflow
 from app.services.solver_worker import (
-    WorkerBusy, WorkerError, WorkerTimeout, isolated_enabled, run_isolated,
+    WorkerBusy, WorkerError, WorkerTimeout, isolated_enabled, run_isolated, worker_timings,
 )
 from app import db
 from app.services.auth import Principal, principal
@@ -263,6 +263,18 @@ class UnassignedOrder(BaseModel):
     ]
 
 
+class OptimizationPerformance(BaseModel):
+    """Measured server pipeline, before persistence, transport and queue wait."""
+    solver_mode: Literal["thread", "isolated"]
+    matrix_ms: float = Field(ge=0)
+    solver_wall_ms: float = Field(ge=0)
+    worker_startup_ms: Optional[float] = Field(default=None, ge=0)
+    worker_active_ms: Optional[float] = Field(default=None, ge=0)
+    route_details_ms: float = Field(ge=0)
+    geometry_ms: float = Field(ge=0)
+    pipeline_ms: float = Field(ge=0)
+
+
 class OptimizationResponse(BaseModel):
     feasible: bool
     initial_distance_km: float
@@ -277,6 +289,7 @@ class OptimizationResponse(BaseModel):
     served_routes_feasible: bool = True
     warnings: list[str] = Field(default_factory=list)
     matrix_source: str = "unknown"
+    performance: Optional[OptimizationPerformance] = None
     geometry_source: Literal['osrm', 'straight_line'] = 'straight_line'
 
 
@@ -299,7 +312,8 @@ def get_matrix_provider() -> MatrixProvider:
 # --------------------------------------------------------------------------
 
 
-async def _execute_isolated(kind, args, kwargs, execution_seconds):
+async def _execute_isolated(kind, args, kwargs, execution_seconds, timings=None):
+    token = worker_timings.set(timings)
     try:
         return await run_isolated(
             kind, args, kwargs, execution_seconds=execution_seconds,
@@ -311,6 +325,8 @@ async def _execute_isolated(kind, args, kwargs, execution_seconds):
                             headers={"Retry-After": "1"}) from exc
     except WorkerError as exc:
         raise HTTPException(status_code=503, detail="Solver worker failed") from exc
+    finally:
+        worker_timings.reset(token)
 
 
 @router.post("/optimize", response_model=OptimizationResponse)
@@ -336,6 +352,7 @@ async def _optimize(
     # -- matrices: index 0 = depot, 1..N = orders, in request order -----------
     coordinates = [(request.depot.lon, request.depot.lat)] + [(o.lon, o.lat) for o in orders]
     matrices = await matrix_provider(coordinates, osrm_base_url)
+    matrix_ms = (time.perf_counter() - t_request) * 1000
     duration, distance = matrices.duration_matrix, matrices.distance_matrix
     if duration.shape != (n + 1, n + 1) or distance.shape != (n + 1, n + 1):
         raise HTTPException(status_code=502, detail="matrix provider returned wrong-sized matrices")
@@ -373,6 +390,7 @@ async def _optimize(
     ]
     t_solve = time.perf_counter()
     overflow_result = None
+    timings = {}
     isolated = force_isolated or isolated_enabled()
     remaining = cfg.time_limit_seconds - (time.perf_counter() - t_request) - 0.05
     # Reserve active time for result serialization and worker exit. The
@@ -393,7 +411,7 @@ async def _optimize(
         if isolated:
             overflow_result = await _execute_isolated(
                 "overflow", overflow_args, {"budget_seconds": worker_soft_budget},
-                remaining,
+                remaining, timings,
             )
         else:
             overflow_result = await asyncio.to_thread(
@@ -430,7 +448,7 @@ async def _optimize(
         )
         if isolated:
             state, initial_distance = await _execute_isolated(
-                "fixed", fixed_args, fixed_kwargs, remaining,
+                "fixed", fixed_args, fixed_kwargs, remaining, timings,
             )
         else:
             engine = SolverEngine(*fixed_args, **fixed_kwargs)
@@ -438,6 +456,7 @@ async def _optimize(
             initial_distance = engine.stats.initial_distance
 
     solve_ms = (time.perf_counter() - t_solve) * 1000.0
+    t_details = time.perf_counter()
     route_loads = [state.route_load(r) for r in state.routes]
     active = [i for i, r in enumerate(state.routes) if len(r) > 2]
     assigned = [(vehicles_by_capacity[i].id, i) for i in active]
@@ -492,7 +511,10 @@ async def _optimize(
             [(s.lat, s.lon) for s in out.stops_detail],
         )
 
+    t_geometry = time.perf_counter()
     await asyncio.gather(*(add_geometry(out) for out in routes_out))
+    geometry_ms = (time.perf_counter() - t_geometry) * 1000
+    details_ms = (t_geometry - t_details) * 1000
 
     # -- feasibility, honestly reported -----------------------------------
     served_routes_feasible = state.is_feasible()
@@ -543,6 +565,12 @@ async def _optimize(
         warnings=warnings,
         matrix_source=matrices.source,
         geometry_source=('osrm' if active and all(r.geometry_source == 'osrm' for r in routes_out if r.dispatchable) else 'straight_line'),
+    )
+    response.performance = OptimizationPerformance(
+        solver_mode='isolated' if isolated else 'thread',
+        matrix_ms=matrix_ms, solver_wall_ms=solve_ms,
+        route_details_ms=details_ms, geometry_ms=geometry_ms,
+        pipeline_ms=(time.perf_counter()-t_request)*1000, **timings,
     )
     # Persist successful calculations with full request/response snapshots.
     # SQLite I/O runs off the async event loop and is isolated from the solver.

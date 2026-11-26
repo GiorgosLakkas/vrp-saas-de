@@ -108,6 +108,12 @@ def test_isolated_real_api_persists_complete_result(client, overflow):
     response = client.post("/api/v1/optimize", json=request_payload(overflow))
     assert response.status_code == 200, response.text
     data = response.json()
+    perf = data["performance"]
+    assert perf["solver_mode"] == "isolated"
+    assert perf["worker_startup_ms"] >= 0
+    assert perf["worker_active_ms"] >= 0
+    assert perf["solver_wall_ms"] >= perf["worker_startup_ms"] + perf["worker_active_ms"]
+    assert perf["pipeline_ms"] >= perf["solver_wall_ms"]
     served = [s for r in data["routes"] if r["dispatchable"] for s in r["stop_ids"]]
     missed = [o["id"] for o in data["unassigned_orders"]]
     assert sorted(served + missed) == ["A", "B"]
