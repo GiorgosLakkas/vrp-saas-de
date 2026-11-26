@@ -48,6 +48,7 @@ from app.services.solver_worker import (
 )
 from app import db
 from app.services.auth import Principal, principal
+from app.services import entitlements
 from app.services.durable_jobs import DurableJobManager
 from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
@@ -336,6 +337,7 @@ async def optimize(
     matrix_provider: MatrixProvider = Depends(get_matrix_provider),
     actor: Principal = Depends(principal),
 ) -> OptimizationResponse:
+    await asyncio.to_thread(entitlements.reserve, actor.organization_id, len(request.orders), len(request.vehicles), 'optimization')
     return await _optimize(request, osrm_base_url, matrix_provider, organization_id=actor.organization_id)
 
 
@@ -603,6 +605,7 @@ async def submit_optimization_job(
     actor: Principal = Depends(principal),
 ):
     manager = _job_manager(http_request)
+    await asyncio.to_thread(entitlements.reserve, actor.organization_id, len(request.orders), len(request.vehicles), 'optimization')
 
     if isinstance(manager, DurableJobManager):
         return await manager.submit(actor.organization_id, request.model_dump(mode='json'))
@@ -643,6 +646,11 @@ async def cancel_optimization_job(job_id: str, http_request: Request, actor: Pri
     if isinstance(manager, DurableJobManager):
         return await manager.cancel(job_id, actor.organization_id)
     return manager.cancel(job_id, actor.organization_id).snapshot()
+
+
+@router.get("/subscription")
+def subscription(actor: Principal = Depends(principal)):
+    return entitlements.overview(actor.organization_id)
 
 
 @router.get("/auth/me")
@@ -780,6 +788,7 @@ async def evaluate_routes(
     request: EvaluateRoutesRequest,
     osrm_base_url: str = Depends(get_osrm_base_url),
     matrix_provider: MatrixProvider = Depends(get_matrix_provider),
+    actor: Principal = Depends(principal),
 ) -> OptimizationResponse:
     """Recompute every edited tour from the same asymmetric matrix semantics.
 
@@ -801,6 +810,7 @@ async def evaluate_routes(
         raise HTTPException(422, "duplicate order assignment")
     if set(flattened) != set(orders):
         raise HTTPException(422, "every order must be assigned exactly once")
+    await asyncio.to_thread(entitlements.reserve, actor.organization_id, len(scenario.orders), len(scenario.vehicles), 'evaluation')
     ordered = list(scenario.orders)
     positions = {o.id: index + 1 for index, o in enumerate(ordered)}
     coords = [(scenario.depot.lon, scenario.depot.lat)] + [(o.lon, o.lat) for o in ordered]
