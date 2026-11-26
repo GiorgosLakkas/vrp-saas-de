@@ -33,6 +33,14 @@ def main(base='http://localhost:8000', *, test_tls=False):
             assert cookie["secure"]
             assert page.evaluate("window.isSecureContext")
         assert token not in page.evaluate("JSON.stringify(localStorage)")
+        page.locator("#openHelp").click()
+        expect(page.locator("#helpHeading")).to_have_text("Help")
+        expect(page.locator("#helpSteps li")).to_have_count(5)
+        report=page.locator("#supportReport").input_value()
+        assert "RoutePilot technical summary v1" in report and token not in report
+        assert "Browser smoke company" not in report
+        assert cookie["value"] not in report
+        page.locator("#closeHelp").click()
         page.locator("#csvFile").set_input_files({
             "name": "synthetic.csv", "mimeType": "text/csv",
             "buffer": b"id,lat,lon,demand\n=1+1,48.137,11.584,3\nB,48.133,11.580,2\n",
@@ -70,6 +78,14 @@ def main(base='http://localhost:8000', *, test_tls=False):
         expect(page.locator("#editDemand")).to_have_value("4")
         page.locator("#closeOrders").click()
         page.locator("#budget").evaluate("(el) => { el.value = 10; el.dispatchEvent(new Event('input')); }")
+        # Simulate an allowance rejection without consuming a real attempt.
+        page.route("**/api/v1/optimization-jobs", lambda route: route.fulfill(status=429,content_type="application/json",body='{"detail":"Company monthly compute allowance exhausted"}') if route.request.method=="POST" else route.continue_(),times=1)
+        page.locator("#optimize").click()
+        expect(page.locator("#status")).to_contain_text("Monthly compute allowance exhausted")
+        page.locator("#openHelp").click()
+        assert "Last calculation error: quota" in page.locator("#supportReport").input_value()
+        assert "=1+1" not in page.locator("#supportReport").input_value()
+        page.locator("#closeHelp").click()
         with page.expect_response(lambda r: r.url.endswith("/api/v1/optimization-jobs") and r.request.method == "POST", timeout=30000) as submitted:
             page.locator("#optimize").click()
         assert submitted.value.status == 202
@@ -104,6 +120,9 @@ def main(base='http://localhost:8000', *, test_tls=False):
         page.locator("#closeInsights").click()
         page.locator("#langDe").click()
         expect(page.locator("#jobState")).to_have_text("Abgeschlossen")
+        page.locator("#openHelp").click()
+        expect(page.locator("#helpHeading")).to_have_text("Hilfe")
+        page.locator("#closeHelp").click()
         page.locator("#signOut").click()
         expect(page).to_have_url(base + "/login")
         assert not any(c["name"] == "routepilot_session" for c in context.cookies())

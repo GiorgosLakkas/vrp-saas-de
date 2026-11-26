@@ -776,3 +776,13 @@ concurrent supervisor; operator must stop all other writers. External
 receipts and backup reconciliation required. Logical deletion only, not
 physical wiping or GDPR certification. No schema change or paid services.
 Next 14D: commercial UX and support.
+
+
+## Sprint 14D — commercial UX and support (pending CI)
+
+See docs/SPRINT14D.md. Bilingual help and first-run guidance, actionable
+calculation/login errors, Plan & usage navigation, optional validated
+ROUTEPILOT_SUPPORT_EMAIL and explicit copy-only allowlisted technical
+summary. Removed obsolete price previews; no active billing or support SLA.
+Legal notice remains draft. No schema/solver changes or paid services.
+All CI checks required. Next 14E: release packaging and readiness gates.

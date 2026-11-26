@@ -63,6 +63,7 @@ def test_browser_origin_requires_tls_off_loopback(monkeypatch):
 
 
 def test_local_workspace_unchanged(monkeypatch):
+    monkeypatch.delenv("ROUTEPILOT_SUPPORT_EMAIL", raising=False)
     monkeypatch.setenv("ROUTEPILOT_AUTH_MODE", "local")
     monkeypatch.setenv("ROUTEPILOT_WORKER_MODE", "isolated")
     with TestClient(app) as client:
@@ -70,3 +71,13 @@ def test_local_workspace_unchanged(monkeypatch):
             "authenticated": False, "role": "admin", "organization_id": None, "async_jobs": True,
         }
         assert client.get("/").status_code == 200
+
+
+def test_support_contact_configuration(monkeypatch):
+    monkeypatch.setenv("ROUTEPILOT_AUTH_MODE","local")
+    with TestClient(app) as client:
+        for value in ("","not-an-email","support@example.test?bcc=other@example.test","a@b.c\nBcc: secret@example.test"):
+            monkeypatch.setenv("ROUTEPILOT_SUPPORT_EMAIL",value)
+            assert "support_email" not in client.get("/session/workspace").json()
+        monkeypatch.setenv("ROUTEPILOT_SUPPORT_EMAIL","support+beta@example.test")
+        assert client.get("/session/workspace").json()["support_email"]=="support+beta@example.test"
