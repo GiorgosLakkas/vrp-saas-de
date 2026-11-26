@@ -155,6 +155,7 @@ def session_actor(token):
             SELECT a.id,a.organization_id,a.role FROM browser_sessions s
             JOIN access_keys k ON s.key_id=k.id
             JOIN accounts a ON k.account_id=a.id
+            JOIN organizations o ON o.id=a.organization_id
             WHERE s.token_digest=? AND s.expires_at>? AND k.expires_at>? AND k.revoked=0 AND a.active=1 AND o.active=1
         """, (digest(token), now, now)).fetchone()
     return Principal(row["organization_id"], row["id"], row["role"]) if row else None
