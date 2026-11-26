@@ -48,7 +48,7 @@ def test_legacy_sqlite_adoption_preserves_rows(sqlite_path):
     assert db.get_run(31)["request"] == {"orders": [{"id": "A"}]}
     assert db.add_profile("New", {}, [], {})["id"] > 17
     with sqlite3.connect(sqlite_path) as conn:
-        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(1,), (2,), (3,), (4,), (5,), (6,)]
+        assert conn.execute("SELECT version FROM routepilot_schema_migrations").fetchall() == [(v,) for v in range(1, storage.SCHEMA_VERSION+1)]
 
 
 def test_newer_schema_rejected(sqlite_path):
@@ -341,3 +341,47 @@ def test_durable_job_recovery_and_atomic_history_cross_backend(backend):
         assert len(db.list_runs(org)) == 1
     finally:
         third.close()
+
+
+def test_compute_allowance_atomic_across_backends(backend, monkeypatch):
+    from app.services import auth, entitlements
+    from fastapi import HTTPException
+
+    a=auth.create_organization("Quota A")
+    b=auth.create_organization("Quota B")
+    assert entitlements.overview(a)["plan"]=="pilot"
+    entitlements.set_plan(a,"starter")
+    monkeypatch.setitem(entitlements.PLANS,"starter",entitlements.Plan(60,5,3))
+    monkeypatch.setattr(entitlements,"period",lambda:"2026-11")
+    with pytest.raises(HTTPException) as rejected:
+        entitlements.reserve(a,61,1,"optimization")
+    assert rejected.value.status_code==403
+    with pytest.raises(HTTPException) as rejected:
+        entitlements.reserve(a,1,6,"evaluation")
+    assert rejected.value.status_code==403
+    assert entitlements.overview(a)["remaining_attempts"]==3
+
+    def attempt(i):
+        try:
+            entitlements.reserve(a,60,5,"evaluation" if i%2 else "optimization")
+            return 200
+        except HTTPException as exc:
+            return exc.status_code
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sorted(pool.map(attempt,range(8)))==[200]*3+[429]*5
+    used=entitlements.overview(a)
+    assert used["optimization_attempts"]+used["evaluation_attempts"]==3
+    assert used["remaining_attempts"]==0
+    assert entitlements.overview(b)["optimization_attempts"]==0
+    entitlements.set_plan(a,"growth")
+    assert entitlements.overview(a)["remaining_attempts"]==597
+    entitlements.set_plan(a,"starter")
+    assert entitlements.overview(a)["remaining_attempts"]==0
+    monkeypatch.setattr(entitlements,"period",lambda:"2026-12")
+    assert entitlements.overview(a)["remaining_attempts"]==3
+    entitlements.reserve(a,1,1,"evaluation")
+    assert entitlements.overview(a)["evaluation_attempts"]==1
+    monkeypatch.setattr(entitlements,"period",lambda:"2026-11")
+    assert entitlements.overview(a)["remaining_attempts"]==0
+    assert entitlements.overview(None)["monthly_attempts"] is None
