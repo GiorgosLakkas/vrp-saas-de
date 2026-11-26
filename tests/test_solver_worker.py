@@ -82,6 +82,51 @@ async def test_cancel_kills_and_reaps_child(tmp_path):
         os.kill(pid, 0)
 
 
+@pytest.mark.asyncio
+async def test_cancel_at_readiness_completion_is_not_lost(monkeypatch):
+    """Force the readiness/cancellation race without subprocess scheduling luck."""
+    from app.services import solver_worker as worker
+
+    class FakeProcess:
+        returncode = None
+        killed = False
+        reaped = False
+
+        @property
+        def stdout(self):
+            return self
+
+        async def readline(self):
+            # Schedule cancellation before the readiness result wakes the
+            # supervisor. Python 3.11 wait_for could lose this cancellation.
+            asyncio.get_running_loop().call_soon(task.cancel)
+            return worker.READY
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
+        async def communicate(self, data=None):
+            if data is not None:
+                await asyncio.Event().wait()
+            else:
+                self.reaped = True
+            return b"", b""
+
+    proc = FakeProcess()
+
+    async def launch(*args, **kwargs):
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
+    task = asyncio.create_task(worker._supervise(
+        ["unused"], startup_seconds=2, execution_seconds=0.2,
+    ))
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert proc.killed and proc.reaped
+
+
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "isolated.db"))

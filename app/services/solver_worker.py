@@ -66,7 +66,11 @@ async def _supervise(argv, *, execution_seconds, startup_seconds, env=None):
                     line = await proc.stdout.readline()
                     if not line or line == READY:
                         return line
-            ready = await asyncio.wait_for(wait_ready(), startup_seconds)
+            # Python 3.11 wait_for can swallow external cancellation when
+            # the inner task completes concurrently. Keep the deadline in
+            # this task so external cancellation reaches the cleanup below.
+            async with asyncio.timeout(startup_seconds):
+                ready = await wait_ready()
         except asyncio.TimeoutError as exc:
             raise WorkerTimeout("Solver worker startup timed out") from exc
         if ready != READY:
@@ -76,7 +80,8 @@ async def _supervise(argv, *, execution_seconds, startup_seconds, env=None):
             timings["worker_startup_ms"] = (time.perf_counter() - startup_started) * 1000
         active_started = time.perf_counter()
         try:
-            await asyncio.wait_for(proc.communicate(b"1"), execution_seconds)
+            async with asyncio.timeout(execution_seconds):
+                await proc.communicate(b"1")
         except asyncio.TimeoutError as exc:
             raise WorkerTimeout("Solver worker execution timed out") from exc
         if timings is not None:
