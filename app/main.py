@@ -224,6 +224,10 @@ def workspace(request: Request):
     actor = auth.principal(request)
     info = {"authenticated": auth.enabled(), "role": actor.role,
             "organization_id": actor.organization_id, "async_jobs": isolated_enabled()}
+    contact = os.environ.get("ROUTEPILOT_SUPPORT_EMAIL", "").strip()
+    # A single conservative mailbox, never raw URLs or header parameters.
+    if len(contact) <= 254 and re.fullmatch(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", contact):
+        info["support_email"] = contact
     if actor.organization_id is not None:
         with storage.connect() as db:
             row = db.execute("SELECT name FROM organizations WHERE id=?", (actor.organization_id,)).fetchone()
