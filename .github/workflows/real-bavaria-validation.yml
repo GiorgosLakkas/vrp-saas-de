@@ -24,19 +24,27 @@ jobs:
           lscpu > reports/sprint13d/cpu.txt
           free -m > reports/sprint13d/memory.txt
       - name: Start disposable integration stack
+        id: stack
         run: docker compose -f docker-compose.yml -f tests/integration/compose.yml --profile routing up -d --build --wait --wait-timeout 240
+      - name: Measure first and repeated exact 60-stop demo
+        run: python tests/integration/sustained_load.py --graph bavaria --demo-repeat --orders 60 --concurrency 1 --requests 3 --budget 30 --strict --output reports/sprint15a/bavaria-demo.json
       - name: Verify actual German road matrices
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         run: python -m benchmarks.real_road --confirm-disposable-local-osrm --pbf osrm-data/routepilot.osm.pbf --output reports/sprint13d/bavaria-matrices.json
       - name: Measure asynchronous jobs at increasing sizes and concurrency
-        run: python tests/integration/sustained_load.py --graph bavaria --orders 25 100 250 --concurrency 1 2 4 --requests 8 --budget 30 --output reports/sprint13d/bavaria-jobs.json
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        run: python tests/integration/sustained_load.py --graph bavaria --orders 25 60 100 250 --concurrency 1 2 4 --requests 8 --budget 30 --output reports/sprint13d/bavaria-jobs.json
       - name: Measure synchronous overload and recovery
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
         run: python tests/integration/sustained_load.py --graph bavaria --mode sync --orders 25 --concurrency 1 2 4 --requests 8 --budget 15 --output reports/sprint13d/bavaria-sync.json
       - name: Publish synthetic measurement artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: bavaria-validation
-          path: reports/sprint13d/
+          path: |
+            reports/sprint13d/
+            reports/sprint15a/
           if-no-files-found: warn
       - name: Clean disposable stack
         if: always()
