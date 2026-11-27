@@ -46,8 +46,8 @@ inside the read transaction. Cancellation, unassignment, expiry, rotation,
 disable and suspension deny subsequent requests, not copies already viewed.
 Lists include any currently released assignment (past or future dates);
 date selection and completed execution lifecycle are later milestones.
-Rate limiting uses existing tenant read limits; no cookie or persistent
-browser credential, driver login page or public portal yet. Never put tokens
+Rate limiting uses existing tenant read limits. The browser flow uses a separate
+HTTP-only driver session, described below. Never put tokens
 in URLs, local storage, logs, chat messages or committed files. Deliver
 credentials privately. Bearer API clients must use HTTPS except loopback.
 
@@ -63,6 +63,31 @@ duplicate assignment, cancellation and suspension/resume; cross-backend
 concurrent retry, cascade retention and deletion. New CI must pass.
 No solver changes, paid dependencies or native app.
 
-Next: bilingual driver management/assignment UI and dedicated driver browser
-sessions, then mobile manifest interface (16C), execution events (16D)
-and end-to-end acceptance (16E). No tracking or proof of delivery.
+## Browser management and sessions (16B continuation)
+
+Schema 11 adds hashed driver sessions, at most five per driver, expiring
+after eight hours or credential expiry, whichever comes first. Session
+authorization joins the current credential digest and checks active driver
+and organization inside each route-read transaction. Rotation/revoke/disable
+and suspension delete sessions transactionally. The cookie is HTTP-only,
+SameSite Strict, Secure on HTTPS, scoped to /api/v1/driver; company cookie
+cannot authenticate to driver endpoints. Explicit Authorization headers take
+precedence and cannot fall back to cookies. Exact origin required for login,
+logout and future cookie-authenticated writes. Separate production IP login
+budget. The /driver shell has no private HTML data; it loads assigned route
+summaries through the authenticated API. No token in local storage or URL.
+Logout and refresh supported, no offline cache or full manifest yet.
+Revocation takes effect on subsequent requests, not on previously displayed
+data; manual refresh required for cancellation/assignment changes.
+
+Admin/dispatcher Drivers / Fahrer dialog: directory; admin-only registration,
+issue/rotate (1–30 days), revoke, disable. One-time secret clears on close or
+other action. Dispatch detail includes assignment history, active route/driver
+selection, assign and explicit revoke. Viewer sees no driver management.
+Driver sessions omitted from customer exports, included in erasure and
+database backup. Tests cover cookie isolation, rotation, expiry, CSRF,
+suspension, cross-backend storage, and actual Chromium sign-in/assignment/
+cancellation/logout under HTTP and HTTPS. No solver or paid dependency change.
+
+Next: mobile manifest interface (16C), execution events (16D), end-to-end
+acceptance (16E). No tracking or proof of delivery.

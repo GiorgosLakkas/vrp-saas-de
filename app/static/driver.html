@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>RoutePilot Driver</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f4f7fc;color:#19263d;font:16px/1.5 system-ui,sans-serif}main{max-width:520px;margin:auto;padding:22px}header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 20px}h1{font-size:25px;margin:0 0 12px}h2{font-size:20px}p{color:#53647d}section{background:white;border:1px solid #dce4f1;border-radius:16px;padding:20px;margin-bottom:16px}button,input{font:inherit;border-radius:10px;min-height:46px}button{background:#315cdd;color:white;border:0;padding:10px 15px;font-weight:650;cursor:pointer}button.secondary{background:white;color:#315cdd;border:1px solid #ccd7e9}button:disabled{opacity:.5}input{width:100%;border:1px solid #ccd7e9;padding:12px;margin:8px 0 14px}form button{width:100%}.route{border-top:1px solid #e4e9f2;padding:14px 0}.route strong{display:block}.actions{display:flex;gap:10px;flex-wrap:wrap}#message{color:#a52722;min-height:24px}a{color:#315cdd}
+</style></head><body><main>
+<header><strong>RoutePilot Driver</strong><div class="actions"><button id="de" type="button" class="secondary" lang="de">DE</button><button id="en" type="button" class="secondary" lang="en">EN</button></div></header>
+<section id="driverLogin" hidden><h1 id="title"></h1><p id="intro"></p><form id="loginForm"><label for="token" id="tokenLabel"></label><input id="token" type="password" required maxlength="128" autocomplete="off" spellcheck="false"><button id="loginButton" type="submit"></button></form></section>
+<section id="driverHome" hidden><h1 id="homeTitle"></h1><p id="driverName"></p><p id="routeNote"></p><div id="routes"></div><div class="actions"><button id="previous" class="secondary" type="button"></button><button id="next" class="secondary" type="button"></button><button id="refresh" type="button"></button><button id="logout" class="secondary" type="button"></button></div></section>
+<p id="message" role="status" aria-live="polite"></p><a href="/login" id="companyLink"></a>
+</main><script>
+const $=id=>document.getElementById(id);
+const words={en:{title:'Driver sign-in',intro:'Use the driver credential issued by your administrator.',token:'Driver credential',login:'Sign in',home:'Assigned routes',note:'Released routes only. Full delivery manifests will follow; no delivery status updates yet.',refresh:'Refresh',logout:'Sign out',empty:'No active assigned routes.',previous:'Previous',next:'Next',company:'Company sign-in',invalid:'Credential or session invalid, expired or revoked.',error:'Request failed. Refresh or try signing in again.',rate:'Too many requests or sessions. Try again later.',loading:'Loading…'},de:{title:'Fahrer-Anmeldung',intro:'Den Fahrerschlüssel Ihres Administrators verwenden.',token:'Fahrerschlüssel',login:'Anmelden',home:'Zugewiesene Touren',note:'Nur freigegebene Touren. Vollständige Fahrerpläne folgen; noch keine Lieferstatusänderungen.',refresh:'Aktualisieren',logout:'Abmelden',empty:'Keine aktiven zugewiesenen Touren.',previous:'Zurück',next:'Weiter',company:'Unternehmensanmeldung',invalid:'Schlüssel oder Sitzung ungültig, abgelaufen oder widerrufen.',error:'Anfrage fehlgeschlagen. Aktualisieren oder erneut anmelden.',rate:'Zu viele Anfragen oder Sitzungen. Später erneut versuchen.',loading:'Laden…'}};
+let lang='de';try{lang=localStorage.getItem('routepilot_language')==='en'?'en':'de'}catch(_){}
+let data=null,busy=false,status='',offset=0;const size=25;
+function text(k){return words[lang][k]}
+function render(){
+ document.documentElement.lang=lang;
+ for(const [id,key] of Object.entries({title:'title',intro:'intro',tokenLabel:'token',loginButton:'login',homeTitle:'home',routeNote:'note',refresh:'refresh',logout:'logout',previous:'previous',next:'next',companyLink:'company'}))$(id).textContent=text(key);
+ $('message').textContent=status?text(status):'';
+ $('driverLogin').hidden=!!data;$('driverHome').hidden=!data;
+ $('loginButton').disabled=busy;$('token').disabled=busy;$('refresh').disabled=busy;$('logout').disabled=busy;$('previous').disabled=busy||offset===0;$('next').disabled=busy||!data||data.assignments.length<size;
+ $('driverName').textContent=data?.driver.name||'';$('routes').replaceChildren();
+ if(data){for(const a of data.assignments){const row=document.createElement('div');row.className='route';const heading=document.createElement('strong');heading.textContent=a.delivery_date+' · '+a.shift_start;const vehicle=document.createElement('span');vehicle.textContent=a.vehicle_id;row.append(heading,vehicle);$('routes').append(row)}if(!data.assignments.length)$('routes').textContent=text('empty')}
+}
+async function call(path,options={}){
+ const response=await fetch('/api/v1/driver'+path,{cache:'no-store',...options});
+ if(!response.ok){const error=Error('request');error.status=response.status;throw error}return response.json()
+}
+function post(body){return {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}}
+async function action(fn){
+ if(busy)return;busy=true;status='loading';render();
+ try{await fn();status=''}catch(e){data=null;offset=0;status=e.status===401?'invalid':e.status===429?'rate':'error'}finally{busy=false;render()}
+}
+async function load(){data=await call('/routes?limit='+size+'&offset='+offset)}
+$('loginForm').onsubmit=e=>{e.preventDefault();if(busy)return;const token=$('token').value;$('token').value='';action(async()=>{await call('/session/login',post({token}));offset=0;await load()})};
+$('logout').onclick=()=>action(async()=>{data=null;offset=0;await call('/session/logout',{method:'POST'})});
+$('refresh').onclick=()=>action(load);
+$('previous').onclick=()=>action(async()=>{offset=Math.max(0,offset-size);await load()});
+$('next').onclick=()=>action(async()=>{offset+=size;await load()});
+for(const key of ['de','en'])$(key).onclick=()=>{lang=key;try{localStorage.setItem('routepilot_language',lang)}catch(_){}render()};
+window.addEventListener('pagehide',()=>{data=null;$('token').value='';$('routes').replaceChildren();$('driverName').textContent=''});
+window.addEventListener('pageshow',e=>{if(e.persisted){data=null;offset=0;action(load)}});
+action(async()=>{try{await load()}catch(e){if(e.status!==401)throw e}});
+</script></body></html>

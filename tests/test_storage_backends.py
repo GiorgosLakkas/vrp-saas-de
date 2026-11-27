@@ -709,3 +709,27 @@ def test_driver_assignments_cross_backend(backend,tmp_path):
     receipt=privacy.erase_company(owner,confirm=owner,offline=True)
     assert receipt["deleted_rows"]["drivers"]==1
     assert privacy.verify_erased(owner)["absent"]
+
+
+def test_driver_sessions_cross_backend(backend,tmp_path):
+    from app.services import auth,drivers,data_lifecycle as privacy,platform_admin
+    from fastapi import HTTPException
+    owner=auth.create_organization("Driver sessions")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(actor,"Driver")
+    secret=drivers.issue_credential(actor,driver["id"],1)["token"]
+    session,_=drivers.create_session(secret)
+    access=drivers.SessionAccess(auth.digest(session))
+    assert drivers.driver_routes(access)["driver"]["id"]==driver["id"]
+    path=tmp_path/"sessions-export.json"
+    privacy.export_company(owner,path)
+    raw=path.read_text()
+    assert session not in raw and auth.digest(session) not in raw and "driver_sessions" not in raw
+    assert privacy.inspect(owner)["row_counts"]["driver_sessions"]==1
+    drivers.issue_credential(actor,driver["id"],1)
+    with pytest.raises(HTTPException) as exc:
+        drivers.driver_routes(access)
+    assert exc.value.status_code==401
+    assert privacy.inspect(owner)["row_counts"]["driver_sessions"]==0
+    platform_admin.set_active(owner,False,operator_label="test")
+    assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["drivers"]==1

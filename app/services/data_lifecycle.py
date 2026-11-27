@@ -29,6 +29,7 @@ TENANT_TABLES = (
     ("access_keys", ACCOUNT_SCOPE),
     ("company_audit", "organization_id=?"),
     ("platform_audit", "organization_id=?"),
+    ("driver_sessions", "organization_id=?"),
     ("driver_assignments", "organization_id=?"),
     ("drivers", "organization_id=?"),
     ("dispatches", "organization_id=?"),

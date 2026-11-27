@@ -1,10 +1,12 @@
 """Real Chromium smoke for the disposable authenticated Compose workspace."""
 from playwright.sync_api import sync_playwright, expect
-from http_smoke import credentials
+from http_smoke import credentials, operator
 
 
 def main(base='http://localhost:8000', *, test_tls=False):
-    _, _, token = credentials("Browser smoke company", "dispatcher")
+    org, _, token = credentials("Browser smoke company", "dispatcher")
+    admin_id=operator("create-account",org,"Dispatch admin","--role","admin")
+    driver_admin_token=operator("issue-key",admin_id,"--days","1").splitlines()[1].split(": ",1)[1]
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         context = browser.new_context(ignore_https_errors=test_tls)
@@ -151,10 +153,63 @@ def main(base='http://localhost:8000', *, test_tls=False):
         expect(page.locator("#releaseStatus")).to_have_text("Release recorded.", timeout=15000)
         expect(page.locator("#releasedList")).to_contain_text("2026-12-01")
         expect(page.locator("#releasedDetails")).to_contain_text("Released")
+        # Admin credential management in a separate company session.
+        admin_context=browser.new_context(ignore_https_errors=test_tls)
+        admin_context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(base+"/") else route.abort())
+        admin_page=admin_context.new_page()
+        admin_page.goto(base+"/login")
+        admin_page.locator("#en").click()
+        admin_page.locator("#token").fill(driver_admin_token)
+        admin_page.locator("#submit").click()
+        expect(admin_page.locator("#openDrivers")).to_be_visible(timeout=30000)
+        admin_page.locator("#openDrivers").click()
+        admin_page.locator("#driverName").fill("Synthetic driver")
+        admin_page.locator("#createDriver").click()
+        expect(admin_page.locator("#driverDirectory")).to_contain_text("Synthetic driver")
+        admin_page.once("dialog",lambda dialog:dialog.accept())
+        admin_page.locator("#driverDirectory").get_by_role("button",name="Issue / rotate credential").click()
+        expect(admin_page.locator("#driverSecretPanel")).to_be_visible()
+        secret=admin_page.locator("#driverSecret").input_value()
+        assert secret.startswith("rd_") and secret not in admin_page.evaluate("JSON.stringify(localStorage)")
+        admin_page.locator("#closeDrivers").click()
+        expect(admin_page.locator("#driverSecret")).to_have_value("")
+        page.locator("#refreshAssignments").click()
+        expect(page.locator("#assignmentDriver option")).to_have_count(2)
+        page.locator("#assignmentDriver").select_option(index=1)
+        page.locator("#assignmentVehicle").select_option(index=1)
+        page.locator("#assignDriver").click()
+        expect(page.locator("#assignmentList")).to_contain_text("Synthetic driver")
+        driver_context=browser.new_context(ignore_https_errors=test_tls,viewport={"width":390,"height":844})
+        driver_context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(base+"/") else route.abort())
+        driver_page=driver_context.new_page()
+        driver_page.on("pageerror",lambda error:errors.append(str(error)))
+        if test_tls:
+            driver_page.add_init_script("""window.rpScriptViolations=[];document.addEventListener('securitypolicyviolation',e=>{if(e.effectiveDirective.startsWith('script-src'))window.rpScriptViolations.push(e.effectiveDirective)})""")
+        driver_page.goto(base+"/driver")
+        driver_page.locator("#en").click()
+        driver_page.locator("#token").fill(secret)
+        driver_page.locator("#loginButton").click()
+        expect(driver_page.locator("#driverHome")).to_be_visible()
+        expect(driver_page.locator("#routes")).to_contain_text("2026-12-01")
+        dc=next(c for c in driver_context.cookies() if c["name"]=="routepilot_driver_session")
+        assert dc["httpOnly"] and dc["sameSite"]=="Strict" and dc["path"]=="/api/v1/driver"
+        if test_tls:
+            assert dc["secure"] and not driver_page.evaluate("window.rpScriptViolations")
+        assert secret not in driver_page.evaluate("JSON.stringify(localStorage)")
+        assert driver_page.evaluate("fetch('/api/v1/dispatches').then(r=>r.status)")==401
+        driver_page.reload()
+        expect(driver_page.locator("#routes")).to_contain_text("2026-12-01")
         page.once("dialog",lambda dialog:dialog.accept())
         page.locator("#cancelRelease").click()
         expect(page.locator("#releaseStatus")).to_have_text("Release cancelled.", timeout=15000)
         expect(page.locator("#releasedDetails")).to_contain_text("Cancelled")
+        driver_page.locator("#refresh").click()
+        expect(driver_page.locator("#routes")).to_have_text("No active assigned routes.")
+        driver_page.locator("#logout").click()
+        expect(driver_page.locator("#driverLogin")).to_be_visible()
+        assert not any(c["name"]=="routepilot_driver_session" for c in driver_context.cookies())
+        driver_context.close()
+        admin_context.close()
         page.locator("#closeDispatches").click()
         page.locator("#langDe").click()
         expect(page.locator("#openDispatches")).to_have_text("Disposition")
@@ -234,6 +289,7 @@ def main(base='http://localhost:8000', *, test_tls=False):
         page.locator("#submit").click()
         expect(page.locator("#workspaceRole")).to_contain_text("Nur Lesen", timeout=30000)
         expect(page.locator("#openCompany")).to_be_hidden()
+        expect(page.locator("#openDrivers")).to_be_hidden()
         expect(page.locator("#optimize")).to_be_disabled()
         expect(page.locator("#openOrders")).to_be_disabled()
         page.locator("#openPlanning").click()

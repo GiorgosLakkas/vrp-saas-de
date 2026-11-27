@@ -7,12 +7,17 @@ import json
 import secrets
 import time
 from uuid import uuid4
+from dataclasses import dataclass
 
 from fastapi import HTTPException, Request
 
 from app.services import auth, dispatch, lifecycle, storage
 from app.services.security import enforce_actor
 
+SESSION_COOKIE='routepilot_driver_session'
+SESSION_PATH='/api/v1/driver'
+SESSION_SECONDS=8*3600
+MAX_SESSIONS=5
 MAX_DRIVERS=100
 MAX_ASSIGNMENTS_PER_RELEASE=300
 DRIVER_COLUMNS=("id","name","active","created_at","created_by",
@@ -85,6 +90,7 @@ def issue_credential(actor,driver_id,days):
         row=_driver(db,owner,driver_id)
         if not row["active"]:
             raise HTTPException(409,"Driver is disabled")
+        db.execute("DELETE FROM driver_sessions WHERE organization_id=? AND driver_id=?",(owner,driver_id))
         token="rd_"+secrets.token_urlsafe(32)
         db.execute("""UPDATE drivers SET credential_digest=?,credential_expires_at=?,
                       credential_issued_at=? WHERE organization_id=? AND id=?""",
@@ -96,6 +102,7 @@ def revoke_credential(actor,driver_id,disable=False):
     with storage.connect() as db:
         owner=_write(db,actor,admin=True)
         _driver(db,owner,driver_id)
+        db.execute("DELETE FROM driver_sessions WHERE organization_id=? AND driver_id=?",(owner,driver_id))
         db.execute("""UPDATE drivers SET credential_digest=NULL,credential_expires_at=NULL,
                       active=CASE WHEN ?=1 THEN 0 ELSE active END
                       WHERE organization_id=? AND id=?""",(int(disable),owner,driver_id))
@@ -159,7 +166,7 @@ def unassign(actor,dispatch_id,assignment_id):
 
 
 def _credential(db,token_digest):
-    row=db.execute("""SELECT d.id,d.name,d.organization_id FROM drivers d
+    row=db.execute("""SELECT d.id,d.name,d.organization_id,d.credential_expires_at FROM drivers d
                       JOIN organizations o ON o.id=d.organization_id
                       WHERE d.credential_digest=? AND d.credential_expires_at>?
                       AND d.active=1 AND o.active=1""",(token_digest,int(time.time()))).fetchone()
@@ -168,16 +175,85 @@ def _credential(db,token_digest):
     return row
 
 
-def driver_token(request:Request):
-    authorization=request.headers.get("Authorization","")
-    scheme,_,token=authorization.partition(" ")
-    if not auth.enabled() or scheme.lower()!="bearer" or not token.startswith("rd_") or len(token)!=46 or not token.isascii():
+@dataclass(frozen=True)
+class SessionAccess:
+    digest: str
+
+
+def _valid_token(token,prefix):
+    return token.startswith(prefix) and len(token)==46 and token.isascii()
+
+
+def _session_actor(db,digest):
+    now=int(time.time())
+    row=db.execute("""SELECT d.id,d.name,d.organization_id FROM driver_sessions s
+                      JOIN drivers d ON d.id=s.driver_id AND d.organization_id=s.organization_id
+                      JOIN organizations o ON o.id=d.organization_id
+                      WHERE s.token_digest=? AND s.expires_at>? AND d.credential_expires_at>?
+                      AND d.credential_digest=s.credential_digest AND d.active=1 AND o.active=1""",
+                   (digest,now,now)).fetchone()
+    if row is None:
         raise HTTPException(401,"Driver authentication required",headers={"WWW-Authenticate":"Bearer"})
+    return row
+
+
+def _access(db,access):
+    return _session_actor(db,access.digest) if isinstance(access,SessionAccess) else _credential(db,access)
+
+
+def create_session(token,previous=""):
+    if not _valid_token(token,"rd_"):
+        raise HTTPException(401,"Driver authentication required")
     digest=auth.digest(token)
     with storage.connect() as db:
+        lifecycle.begin_write(db)
         row=_credential(db,digest)
+        lifecycle.organization(db,row["organization_id"],lock=True,require_active=True)
+        row=_credential(db,digest)
+        now=int(time.time())
+        owner,driver_id=row["organization_id"],row["id"]
+        # Only remove this driver's previous session under the same tenant lock.
+        if _valid_token(previous,"ds_"):
+            db.execute("DELETE FROM driver_sessions WHERE token_digest=? AND organization_id=? AND driver_id=?",
+                       (auth.digest(previous),owner,driver_id))
+        db.execute("DELETE FROM driver_sessions WHERE organization_id=? AND expires_at<=?",(owner,now))
+        count=db.execute("SELECT COUNT(*) AS n FROM driver_sessions WHERE organization_id=? AND driver_id=?",
+                         (owner,driver_id)).fetchone()["n"]
+        if count>=MAX_SESSIONS:
+            raise HTTPException(429,"Driver session limit reached",headers={"Retry-After":"60"})
+        session="ds_"+secrets.token_urlsafe(32)
+        expires=min(row["credential_expires_at"],now+SESSION_SECONDS)
+        db.execute("""INSERT INTO driver_sessions(token_digest,organization_id,driver_id,credential_digest,expires_at)
+                      VALUES (?,?,?,?,?)""",(auth.digest(session),owner,driver_id,digest,expires))
+        return session,expires-now
+
+
+def end_session(token):
+    if _valid_token(token,"ds_"):
+        with storage.connect() as db:
+            db.execute("DELETE FROM driver_sessions WHERE token_digest=?",(auth.digest(token),))
+
+
+def driver_token(request:Request):
+    if not auth.enabled():
+        raise HTTPException(401,"Driver authentication required",headers={"WWW-Authenticate":"Bearer"})
+    authorization=request.headers.get("Authorization")
+    if authorization is not None:
+        scheme,_,token=authorization.partition(" ")
+        if scheme.lower()!="bearer" or not _valid_token(token,"rd_"):
+            raise HTTPException(401,"Driver authentication required",headers={"WWW-Authenticate":"Bearer"})
+        access=auth.digest(token)
+    else:
+        token=request.cookies.get(SESSION_COOKIE,"")
+        if not _valid_token(token,"ds_"):
+            raise HTTPException(401,"Driver authentication required",headers={"WWW-Authenticate":"Bearer"})
+        if request.method not in ("GET","HEAD","OPTIONS"):
+            auth.require_origin(request)
+        access=SessionAccess(auth.digest(token))
+    with storage.connect() as db:
+        row=_access(db,access)
     enforce_actor(request,auth.Principal(row["organization_id"],row["id"],"driver"))
-    return digest
+    return access
 
 
 def _read_transaction(db):
@@ -198,7 +274,7 @@ def _active_query():
 def driver_routes(digest,limit=50,offset=0):
     with storage.connect() as db:
         _read_transaction(db)
-        driver=_credential(db,digest)
+        driver=_access(db,digest)
         rows=db.execute(_active_query()+" ORDER BY d.delivery_date DESC,a.id LIMIT ? OFFSET ?",
                         (driver["organization_id"],driver["id"],limit,offset)).fetchall()
         return {"driver":{"id":driver["id"],"name":driver["name"]},
@@ -208,7 +284,7 @@ def driver_routes(digest,limit=50,offset=0):
 def driver_route(digest,assignment_id):
     with storage.connect() as db:
         _read_transaction(db)
-        driver=_credential(db,digest)
+        driver=_access(db,digest)
         row=db.execute(_active_query()+" AND a.id=?",
                        (driver["organization_id"],driver["id"],assignment_id)).fetchone()
         if row is None:

@@ -87,3 +87,48 @@ def test_driver_access_lifecycle(workspace,monkeypatch):
     assert client.get(driver_api,headers={"Authorization":"Bearer "+valid}).status_code==401
     monkeypatch.setenv("ROUTEPILOT_AUTH_MODE","local")
     assert client.get(driver_api,headers=hd).status_code==401
+
+
+def test_driver_browser_session_boundary(workspace,monkeypatch):
+    client,ha,_,_=workspace
+    owner=auth.authenticate(ha["Authorization"].split()[1]).organization_id
+    admin=auth.create_account(owner,"Admin","admin")
+    _,token=auth.issue_key(admin)
+    hm={"Authorization":"Bearer "+token}
+    base="/api/v1/drivers"
+    driver=client.post(base,json={"name":"Session driver"},headers=hm).json()
+    path=base+"/"+driver["id"]+"/credential"
+    secret=client.post(path,json={},headers=hm).json()["token"]
+    url="/api/v1/driver/session/login"
+    origin={"Origin":"http://localhost:8000"}
+    monkeypatch.setenv("ROUTEPILOT_PUBLIC_ORIGIN","http://localhost:8000")
+    assert client.post(url,json={"token":secret}).status_code==403
+    assert client.post(url,json={"token":token},headers=origin).status_code==401
+    assert secret not in client.post(url,json={"token":secret,"extra":True},headers=origin).text
+    response=client.post(url,json={"token":secret},headers=origin)
+    assert response.status_code==200,response.text
+    cookie=response.headers["set-cookie"]
+    assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/v1/driver" in cookie
+    assert secret not in cookie and secret not in response.text
+    routes="/api/v1/driver/routes"
+    assert client.get(routes).json()["driver"]["id"]==driver["id"]
+    assert client.get("/api/v1/dispatches").status_code==401
+    assert client.get(routes,headers=hm).status_code==401
+    assert client.post("/api/v1/driver/session/logout").status_code==403
+    assert client.post("/api/v1/driver/session/logout",headers=origin).status_code==200
+    assert client.get(routes).status_code==401
+    assert client.post(url,json={"token":secret},headers=origin).status_code==200
+    old=client.cookies.get("routepilot_driver_session")
+    secret2=client.post(path,json={},headers=hm).json()["token"]
+    assert client.get(routes).status_code==401
+    assert client.post(url,json={"token":secret2},headers=origin).status_code==200
+    assert client.get(routes).status_code==200
+    with storage.connect() as db:
+        db.execute("UPDATE driver_sessions SET expires_at=0 WHERE driver_id=?",(driver["id"],))
+    assert client.get(routes).status_code==401
+    assert client.post(url,json={"token":secret2},headers=origin).status_code==200
+    platform_admin.set_active(owner,False,operator_label="test")
+    assert client.get(routes).status_code==401
+    platform_admin.set_active(owner,True,operator_label="test")
+    assert client.get(routes).status_code==401
+    assert client.post(url,json={"token":secret2},headers=origin).status_code==401

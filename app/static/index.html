@@ -69,7 +69,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
       <div class="brand-mark" aria-hidden="true">RP</div>
       <div><div class="brand-name">RoutePilot <small>/ DE</small></div><div class="brand-sub" data-i18n="tagline">Intelligente Tourenplanung für kleine Flotten</div></div>
     </div>
-    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openHelp" class="btn btn-secondary">Hilfe</button><button type="button" id="openDispatches" class="btn btn-secondary" hidden>Disposition</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
+    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openHelp" class="btn btn-secondary">Hilfe</button><button type="button" id="openDrivers" class="btn btn-secondary" hidden>Fahrer</button><button type="button" id="openDispatches" class="btn btn-secondary" hidden>Disposition</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
       <div class="lang-switch" role="group" data-i18n-aria="language" aria-label="Sprache">
         <button id="langDe" type="button" class="lang-option" data-lang="de" aria-pressed="true" aria-label="Deutsch">DE</button>
         <button id="langEn" type="button" class="lang-option" data-lang="en" aria-pressed="false" aria-label="English">EN</button>
@@ -209,6 +209,14 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="section-divider"></div><h3 id="auditHeading">Aktivitätsprotokoll</h3><div id="auditList" class="history-list"></div>
 </dialog>
 <dialog id="jobsDialog" class="rp-dialog" aria-labelledby="jobsHeading"><div class="dialog-head"><h2 id="jobsHeading">Berechnungen</h2><button id="closeJobs" type="button" class="dialog-close" aria-label="Close">×</button></div><p id="jobsNote" class="section-note"></p><button id="refreshJobs" class="btn btn-secondary" type="button">Aktualisieren</button><p id="jobsStatus" role="status" class="run-status"></p><div id="recentJobs" class="history-list"></div></dialog>
+<dialog id="driverManagementDialog" class="rp-dialog" aria-labelledby="driverManagementHeading">
+<div class="dialog-head"><h2 id="driverManagementHeading"></h2><button id="closeDrivers" type="button" class="dialog-close">×</button></div>
+<p id="driverManagementNote" class="section-note"></p><a id="driverPortalLink" href="/driver" target="_blank" rel="noopener noreferrer"></a>
+<section id="driverAdminForm" hidden><label class="form-label" id="driverNameLabel" for="driverName"></label><input id="driverName" class="field" maxlength="120"><button id="createDriver" class="btn btn-primary" type="button"></button>
+<label class="form-label" id="driverDaysLabel" for="driverDays"></label><input id="driverDays" class="field" type="number" min="1" max="30" step="1" value="7"></section>
+<div id="driverSecretPanel" hidden><p id="driverSecretNote" class="section-note"></p><input id="driverSecret" class="field" readonly autocomplete="off"><button id="clearDriverSecret" class="btn btn-secondary" type="button"></button></div>
+<p id="driverManagementStatus" role="status" class="run-status"></p><button id="refreshDrivers" class="btn btn-secondary" type="button"></button><div id="driverDirectory" class="history-list"></div>
+</dialog>
 <dialog id="dispatchDialog" class="rp-dialog" aria-labelledby="dispatchHeading">
 <div class="dialog-head"><h2 id="dispatchHeading"></h2><button id="closeDispatches" class="dialog-close" type="button">×</button></div>
 <p id="dispatchIntro" class="section-note"></p><button id="dispatchRefresh" class="btn btn-secondary" type="button"></button>
@@ -226,7 +234,8 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 </section>
 <div class="section-divider"></div><h3 id="releasedHeading"></h3><div id="releasedList" class="history-list"></div>
 <div class="profile-actions"><button id="releasePrev" class="btn btn-secondary" type="button"></button><button id="releaseNext" class="btn btn-secondary" type="button"></button></div>
-<section id="releasedDetail" hidden><div class="section-divider"></div><div id="releasedDetails"></div><button id="cancelRelease" class="btn btn-secondary" type="button"></button></section>
+<section id="releasedDetail" hidden><div class="section-divider"></div><div id="releasedDetails"></div><button id="cancelRelease" class="btn btn-secondary" type="button"></button>
+<section id="assignmentPanel" hidden><div class="section-divider"></div><h3 id="assignmentHeading"></h3><p id="assignmentNote" class="section-note"></p><div id="assignmentList" class="history-list"></div><div id="assignmentForm" hidden><label class="form-label" id="assignmentVehicleLabel" for="assignmentVehicle"></label><select id="assignmentVehicle" class="field"></select><label class="form-label" id="assignmentDriverLabel" for="assignmentDriver"></label><select id="assignmentDriver" class="field"></select><button id="assignDriver" class="btn btn-primary" type="button"></button></div><button id="refreshAssignments" class="btn btn-secondary" type="button"></button></section></section>
 </dialog>
 <dialog id="historyDialog" class="rp-dialog" aria-labelledby="historyHeading"><div class="dialog-head"><h2 id="historyHeading" data-i18n="recentPlans">Verlauf / Letzte Pläne</h2><button id="closeHistory" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><label id="historySearchLabel" class="form-label" for="historySearch">Suchen</label><input id="historySearch" class="field"><div id="recentRunsList" class="history-list"></div></dialog>
 <dialog id="infoDialog" class="rp-dialog" aria-labelledby="infoHeading"><div class="dialog-head"><h2 id="infoHeading"></h2><button id="closeInfo" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><div id="infoBody" class="legal-body"></div></dialog>
@@ -236,7 +245,7 @@ function storedLanguage(){try{return localStorage.getItem('routepilot_language')
 let lang=storedLanguage(),scenario=null,result=null,map=null,markers=[],visible=new Set(),renderSeq=0,statusKey='',statusSuffix='',selectedRoute=null,orderQuery='',statusArgs=[];let profilesCache=[],historyCache=[],activeInfo=null,healthState=null;const colors=['#4f46e5','#f97316','#059669','#dc2626','#0891b2','#a855f7','#ca8a04','#e11d48'];const $=id=>document.getElementById(id);const tr=k=>dict[lang][k]||k;const num=x=>Number(x||0);const fmt=x=>num(x).toLocaleString(lang==='de'?'de-DE':'en-US',{maximumFractionDigits:1});const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function updateStatus(key,suffix='',args=[]){statusKey=key;statusSuffix=suffix;statusArgs=args;$('status').textContent=key==='customerError'?supportWords[lang].errors[lastFailure]||supportWords[lang].errors.unknown:key?tr(key)+(args.length?' '+args.join(' '):suffix):''}
 function translate(){
- renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();renderHelp();renderReleases();
+ renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();renderHelp();renderReleases();renderDrivers();
  document.documentElement.lang=lang;document.title=lang==='de'?'RoutePilot · Tourenplanung':'RoutePilot · Route Planning';
  document.querySelectorAll('[data-i18n]').forEach(el=>{if(el.id==='manifests'&&result)return;el.textContent=tr(el.dataset.i18n)});
  document.querySelectorAll('[data-i18n-title]').forEach(el=>el.title=tr(el.dataset.i18nTitle));
@@ -563,6 +572,7 @@ function browserWord(key){return browserWords[lang][key]||key}
 function renderWorkspace(){
  $('openJobs').hidden=!workspace.async_jobs;
  $('openDispatches').hidden=!workspace.authenticated;
+ $('openDrivers').hidden=!workspace.authenticated||workspace.role==='viewer';
  $('openOrders').disabled=workspace.role==='viewer';
  renderGuide();
  $('openCompany').hidden=!(workspace.authenticated&&workspace.role==='admin');
@@ -1105,6 +1115,7 @@ function renderReleases(){
  if(!releaseItems.length)list.append(companyText('p',rw('empty')));
  $('releasedDetail').hidden=!releaseDetail;
  $('cancelRelease').hidden=!releaseWriter()||releaseDetail?.status!=='released';$('cancelRelease').disabled=releaseBusy;
+ renderAssignments();
 }
 async function releaseRequest(path='',options={}){
  const res=await fetch('/api/v1/dispatches'+path,{cache:'no-store',...options});
@@ -1157,7 +1168,7 @@ $('releaseSubmit').onclick=()=>{
  if(!releaseAttempt||releaseAttempt.signature!==signature)releaseAttempt={signature,key:Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('')};
  releaseAction(async()=>{
   const item=await releaseRequest('',releasePost({...body,request_key:releaseAttempt.key}));
-  invalidateReleasePreview();releaseDetail=item;renderReleaseDetail();releaseMessage('success');
+  invalidateReleasePreview();releaseDetail=item;renderReleaseDetail();releaseMessage('success');await loadAssignments();
   releaseOffset=0;await fetchReleaseList();
  },true);
 };
@@ -1167,13 +1178,112 @@ function renderReleaseDetail(){
  if(releaseDetail.break_reviewed)target.append(companyText('p',rw('reviewed')));
  const body=document.createElement('div');target.append(body);renderReleaseSnapshot(body,releaseDetail.snapshot);
 }
-function viewRelease(id){releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(id));renderReleaseDetail();releaseMessage('')})}
+function viewRelease(id){releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(id));renderReleaseDetail();await loadAssignments();releaseMessage('')})}
 $('cancelRelease').onclick=()=>{
  const item=releaseDetail;if(!item||!releaseWriter()||item.status!=='released'||!confirm(rw('cancelConfirm')))return;
- releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(item.id)+'/cancel',releasePost({revision:item.revision}));renderReleaseDetail();releaseMessage('cancelSuccess');await fetchReleaseList()},true);
+ releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(item.id)+'/cancel',releasePost({revision:item.revision}));renderReleaseDetail();await loadAssignments();releaseMessage('cancelSuccess');await fetchReleaseList()},true);
 };
 $('releasePrev').onclick=()=>releaseAction(async()=>{releaseOffset=Math.max(0,releaseOffset-RELEASE_PAGE);releaseDetail=null;await fetchReleaseList()});
 $('releaseNext').onclick=()=>releaseAction(async()=>{releaseOffset+=RELEASE_PAGE;releaseDetail=null;await fetchReleaseList()});
+
+const driverWords={
+ en:{title:'Drivers',note:'Manage driver access separately from company accounts. Share credentials privately, never in a URL. Dispatchers can assign released routes.',portal:'Open driver sign-in',name:'Driver name',days:'Credential validity (days)',create:'Register driver',secret:'One-time credential. Copy securely to the driver; issuing a new credential invalidates the old one and its sessions.',clear:'Hide credential',refresh:'Refresh',issue:'Issue / rotate credential',revoke:'Revoke credential',disable:'Disable driver',active:'Active',disabled:'Disabled',valid:'Credential active',invalid:'No active credential',empty:'No drivers',saved:'Driver registered.',issued:'Credential issued.',revoked:'Credential revoked.',disabledDone:'Driver disabled.',error:'Request failed. Refresh before retrying.',close:'Close',confirmIssue:'Issue a new credential and invalidate any existing driver sessions?',confirmRevoke:'Revoke the credential and all driver sessions?',confirmDisable:'Permanently disable driver access? Existing assignments must be revoked separately.',assignments:'Driver assignments',assignmentNote:'One driver per vehicle and one vehicle per driver within this release. Revoke the previous assignment before replacing it.',vehicle:'Vehicle',driver:'Driver',assign:'Assign driver',unassign:'Revoke assignment',confirmUnassign:'Revoke this assignment? The driver will lose subsequent access.',assignmentEmpty:'No assignments recorded.',assigned:'Driver assigned.',unassigned:'Assignment revoked.',past:'Revoked',current:'Assigned',choose:'Select…'},
+ de:{title:'Fahrer',note:'Fahrerzugänge getrennt von Unternehmenskonten verwalten. Schlüssel sicher weitergeben, niemals in URLs. Disponenten können freigegebene Touren zuweisen.',portal:'Fahrer-Anmeldung öffnen',name:'Fahrername',days:'Schlüsselgültigkeit (Tage)',create:'Fahrer registrieren',secret:'Einmalig sichtbarer Schlüssel. Sicher an den Fahrer weitergeben; ein neuer Schlüssel widerruft den alten und seine Sitzungen.',clear:'Schlüssel ausblenden',refresh:'Aktualisieren',issue:'Schlüssel erstellen / ersetzen',revoke:'Schlüssel widerrufen',disable:'Fahrer deaktivieren',active:'Aktiv',disabled:'Deaktiviert',valid:'Schlüssel aktiv',invalid:'Kein aktiver Schlüssel',empty:'Keine Fahrer',saved:'Fahrer registriert.',issued:'Schlüssel erstellt.',revoked:'Schlüssel widerrufen.',disabledDone:'Fahrer deaktiviert.',error:'Anfrage fehlgeschlagen. Vor erneutem Versuch aktualisieren.',close:'Schließen',confirmIssue:'Neuen Schlüssel erstellen und bestehende Fahrersitzungen widerrufen?',confirmRevoke:'Schlüssel und alle Fahrersitzungen widerrufen?',confirmDisable:'Fahrerzugang dauerhaft deaktivieren? Bestehende Zuweisungen separat widerrufen.',assignments:'Fahrerzuweisungen',assignmentNote:'Ein Fahrer je Fahrzeug und ein Fahrzeug je Fahrer innerhalb dieser Freigabe. Vor einem Wechsel die bisherige Zuweisung widerrufen.',vehicle:'Fahrzeug',driver:'Fahrer',assign:'Fahrer zuweisen',unassign:'Zuweisung widerrufen',confirmUnassign:'Zuweisung widerrufen? Der Fahrer verliert den weiteren Zugriff.',assignmentEmpty:'Keine Zuweisungen gespeichert.',assigned:'Fahrer zugewiesen.',unassigned:'Zuweisung widerrufen.',past:'Widerrufen',current:'Zugewiesen',choose:'Auswählen…'}
+};
+let driverDirectory=[],driverBusy=false,driverStatus='',assignmentRows=[],assignmentReleaseId=null,assignmentDrivers=[];
+function dw(k){return driverWords[lang][k]}
+function driverAdmin(){return workspaceReady&&workspace.authenticated&&workspace.role==='admin'}
+function driverManager(){return workspaceReady&&workspace.authenticated&&['admin','dispatcher'].includes(workspace.role)}
+function clearDriverSecret(){$('driverSecret').value='';$('driverSecretPanel').hidden=true}
+function driverMessage(k){driverStatus=k;$('driverManagementStatus').textContent=k?dw(k):''}
+function driverButton(k,fn,disabled=false){const el=companyText('button',dw(k));el.type='button';el.className='btn btn-secondary';el.onclick=fn;el.disabled=disabled;return el}
+async function driverRequest(path='',options={}){
+ const response=await fetch('/api/v1/drivers'+path,{cache:'no-store',...options});
+ if(!response.ok)throw Error('Driver request failed');return response.json();
+}
+function renderDrivers(){
+ for(const [id,key] of Object.entries({openDrivers:'title',driverManagementHeading:'title',driverManagementNote:'note',driverPortalLink:'portal',driverNameLabel:'name',driverDaysLabel:'days',createDriver:'create',driverSecretNote:'secret',clearDriverSecret:'clear',refreshDrivers:'refresh'}))$(id).textContent=dw(key);
+ $('closeDrivers').setAttribute('aria-label',dw('close'));$('driverManagementStatus').textContent=driverStatus?dw(driverStatus):'';
+ $('driverAdminForm').hidden=!driverAdmin();
+ for(const id of ['closeDrivers','driverName','driverDays','createDriver','refreshDrivers'])$(id).disabled=driverBusy;
+ const list=$('driverDirectory');list.replaceChildren();
+ for(const item of driverDirectory){
+  const row=document.createElement('div');row.className='history-card';const info=document.createElement('div');
+  info.append(companyText('strong',item.name),companyText('small',dw(item.active?'active':'disabled')+' · '+dw(item.credential_active?'valid':'invalid')+(item.credential_expires_at?' · '+new Date(item.credential_expires_at*1000).toLocaleString(lang==='de'?'de-DE':'en-GB'):'')));row.append(info);
+  if(driverAdmin()&&item.active){
+   const controls=document.createElement('div');controls.className='profile-actions';
+   controls.append(driverButton('issue',()=>issueDriver(item),driverBusy),driverButton('revoke',()=>revokeDriver(item,false),driverBusy||!item.credential_active),driverButton('disable',()=>revokeDriver(item,true),driverBusy));row.append(controls);
+  }list.append(row);
+ }
+ if(!driverDirectory.length)list.append(companyText('p',dw('empty')));
+}
+async function driverAction(fn){
+ if(driverBusy||!driverManager())return;driverBusy=true;clearDriverSecret();renderDrivers();
+ try{await fn()}catch(_){driverMessage('error')}finally{driverBusy=false;renderDrivers()}
+}
+async function refreshDriverDirectory(){driverDirectory=await driverRequest()}
+$('openDrivers').onclick=()=>{if(!driverManager())return;driverDirectory=[];clearDriverSecret();driverMessage('');$('driverManagementDialog').showModal();driverAction(refreshDriverDirectory)};
+$('closeDrivers').onclick=()=>{if(!driverBusy)$('driverManagementDialog').close()};
+$('driverManagementDialog').addEventListener('cancel',e=>{if(driverBusy)e.preventDefault()});
+$('driverManagementDialog').addEventListener('close',()=>{clearDriverSecret();driverDirectory=[];driverMessage('')});
+$('refreshDrivers').onclick=()=>driverAction(refreshDriverDirectory);
+$('createDriver').onclick=()=>{const name=$('driverName').value.trim();if(!driverAdmin()||!name)return;driverAction(async()=>{await driverRequest('',releasePost({name}));$('driverName').value='';await refreshDriverDirectory();driverMessage('saved')})};
+function issueDriver(item){
+ const days=Number($('driverDays').value);if(!driverAdmin()||!Number.isInteger(days)||days<1||days>30||!confirm(dw('confirmIssue')))return;
+ driverAction(async()=>{const issued=await driverRequest('/'+encodeURIComponent(item.id)+'/credential',releasePost({days}));
+  $('driverSecret').value=issued.token;$('driverSecretPanel').hidden=false;driverMessage('issued');await refreshDriverDirectory()});
+}
+function revokeDriver(item,disable){
+ if(!driverAdmin()||!confirm(dw(disable?'confirmDisable':'confirmRevoke')))return;
+ driverAction(async()=>{await driverRequest('/'+encodeURIComponent(item.id)+(disable?'/disable':'/credential'),{method:disable?'POST':'DELETE'});await refreshDriverDirectory();driverMessage(disable?'disabledDone':'revoked')});
+}
+$('clearDriverSecret').onclick=clearDriverSecret;
+function assignmentPath(){return '/'+encodeURIComponent(releaseDetail.id)+'/assignments'}
+async function loadAssignments(){
+ assignmentReleaseId=null;assignmentRows=[];assignmentDrivers=[];
+ if(!releaseDetail||!driverManager())return;
+ const id=releaseDetail.id;
+ const [rows,drivers]=await Promise.all([releaseRequest(assignmentPath()),driverRequest()]);
+ if(releaseDetail?.id===id){assignmentReleaseId=id;assignmentRows=rows;assignmentDrivers=drivers}
+ renderAssignments();
+}
+function assignmentOptions(el,items,label){
+ const selected=el.value;el.replaceChildren();const blank=companyText('option',dw('choose'));blank.value='';el.append(blank);
+ for(const item of items){const option=companyText('option',label(item));option.value=item.id;el.append(option)}
+ if(items.some(x=>x.id===selected))el.value=selected;
+}
+function renderAssignments(){
+ for(const [id,key] of Object.entries({assignmentHeading:'assignments',assignmentNote:'assignmentNote',assignmentVehicleLabel:'vehicle',assignmentDriverLabel:'driver',assignDriver:'assign',refreshAssignments:'refresh'}))$(id).textContent=dw(key);
+ const visible=driverManager()&&!!releaseDetail;$('assignmentPanel').hidden=!visible;
+ if(!visible)return;
+ const loaded=assignmentReleaseId===releaseDetail.id,rows=loaded?assignmentRows:[],directory=loaded?assignmentDrivers:[];
+ const active=rows.filter(a=>!a.revoked_at),list=$('assignmentList');list.replaceChildren();
+ for(const a of rows){
+  const row=document.createElement('div');row.className='history-card';const info=document.createElement('div');
+  info.append(companyText('strong',a.vehicle_id+' · '+(directory.find(d=>d.id===a.driver_id)?.name||'—')),companyText('small',dw(a.revoked_at?'past':'current')));
+  row.append(info);if(!a.revoked_at&&releaseDetail.status==='released')row.append(driverButton('unassign',()=>unassignDriver(a),releaseBusy));list.append(row);
+ }
+ if(!rows.length&&loaded)list.append(companyText('p',dw('assignmentEmpty')));
+ const availableRoutes=releaseDetail.snapshot.response.routes.filter(r=>r.dispatchable&&!active.some(a=>a.vehicle_id===r.vehicle_id)).map(r=>({id:r.vehicle_id}));
+ const availableDrivers=directory.filter(d=>d.active&&!active.some(a=>a.driver_id===d.id));
+ assignmentOptions($('assignmentVehicle'),availableRoutes,r=>r.id);
+ assignmentOptions($('assignmentDriver'),availableDrivers,d=>d.name+' · '+dw(d.credential_active?'valid':'invalid'));
+ $('assignmentForm').hidden=!loaded||releaseDetail.status!=='released';
+ $('assignmentVehicle').disabled=releaseBusy;$('assignmentDriver').disabled=releaseBusy;
+ $('assignDriver').disabled=releaseBusy||!loaded||!$('assignmentVehicle').value||!$('assignmentDriver').value;
+ $('refreshAssignments').disabled=releaseBusy;
+}
+$('assignmentVehicle').onchange=$('assignmentDriver').onchange=()=>{$('assignDriver').disabled=releaseBusy||!$('assignmentVehicle').value||!$('assignmentDriver').value};
+$('refreshAssignments').onclick=()=>releaseAction(async()=>{await loadAssignments();releaseMessage('')});
+$('assignDriver').onclick=()=>{
+ if(!driverManager()||$('assignDriver').disabled||releaseDetail?.status!=='released')return;
+ const body={driver_id:$('assignmentDriver').value,vehicle_id:$('assignmentVehicle').value,revision:releaseDetail.revision};
+ releaseAction(async()=>{await releaseRequest(assignmentPath(),releasePost(body));await loadAssignments();releaseMessage('')});
+};
+function unassignDriver(item){
+ if(!driverManager()||releaseBusy||!confirm(dw('confirmUnassign')))return;
+ releaseAction(async()=>{await releaseRequest(assignmentPath()+'/'+encodeURIComponent(item.id)+'/revoke',{method:'POST'});await loadAssignments();releaseMessage('')});
+}
 
 translate();bootWorkspace();
 </script>
