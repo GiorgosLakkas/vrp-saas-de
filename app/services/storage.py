@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -216,6 +216,32 @@ def _migrate(db):
         """)
         db.execute("CREATE INDEX platform_audit_org_idx ON platform_audit(organization_id,created_at,id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (8,))
+    if 9 not in versions:
+        db.execute("""
+            CREATE TABLE dispatches (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                source_run_id BIGINT NOT NULL,
+                scenario_id TEXT NOT NULL,
+                scenario_revision INTEGER NOT NULL CHECK (scenario_revision>=1),
+                delivery_date TEXT NOT NULL,
+                shift_start TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('released','cancelled')),
+                revision INTEGER NOT NULL CHECK (revision>=1),
+                approved_by TEXT NOT NULL REFERENCES accounts(id),
+                created_at TEXT NOT NULL,
+                break_reviewed INTEGER NOT NULL CHECK (break_reviewed IN (0,1)),
+                request_key TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                cancelled_at TEXT,
+                cancelled_by TEXT REFERENCES accounts(id),
+                UNIQUE(organization_id,request_key)
+            )
+        """)
+        db.execute("CREATE UNIQUE INDEX dispatch_active_date_idx ON dispatches(organization_id,delivery_date) WHERE status='released'")
+        db.execute("CREATE INDEX dispatch_owner_idx ON dispatches(organization_id,delivery_date,id)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (9,))
     db.raw.commit()
 
 

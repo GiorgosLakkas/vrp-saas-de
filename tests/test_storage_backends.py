@@ -538,7 +538,7 @@ def test_tenant_data_lifecycle_cross_backend(backend,tmp_path):
             privacy.export_company(owner,path)
         assert path.read_text()==raw
         preview=privacy.retention(owner,"2020-01-02")
-        assert preview["eligible"]=={"optimization_runs":1,"optimization_jobs":1}
+        assert preview["eligible"]=={"optimization_runs":1,"optimization_jobs":1,"dispatches":0}
         assert db.get_run(old,owner)
         with pytest.raises(RuntimeError,match="supervisor is active"):
             privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
@@ -555,7 +555,7 @@ def test_tenant_data_lifecycle_cross_backend(backend,tmp_path):
         privacy.erase_company(owner,confirm=owner,offline=True)
     assert active.value.status_code==409
     applied=privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
-    assert applied["deleted"]=={"optimization_runs":1,"optimization_jobs":1}
+    assert applied["deleted"]=={"optimization_runs":1,"optimization_jobs":1,"dispatches":0}
     assert db.get_run(old,owner) is None
     assert db.get_run(recent,owner) and db.get_run(bad,owner)
     assert db.get_run(other_run,other) and db.get_run(local)
@@ -630,3 +630,45 @@ def test_weekly_template_cross_backend(backend):
     assert len(planning.list_scenarios(org)) == 1
     planning.delete_scenario(org,item["id"],2)
     assert not planning.list_scenarios(org)
+
+
+def test_dispatch_cross_backend(backend,tmp_path):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import HTTPException
+    from app.api.dispatch import DispatchRelease
+    from app.services import auth, dispatch, data_lifecycle as privacy
+    from test_dispatch import seed
+    owner=auth.create_organization("Dispatch company")
+    account=auth.create_account(owner,"Dispatcher","dispatcher")
+    actor=auth.Principal(owner,account,"dispatcher")
+    command,payload,response=seed(owner)
+    body=DispatchRelease.model_validate(command)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        items=list(pool.map(lambda _:dispatch.release(actor,body),range(4)))
+    assert len({item["id"] for item in items})==1
+    item=items[0]
+    assert dispatch.get_release(actor,item["id"])==item
+    for i in range(db.MAX_RUN_HISTORY+1):
+        db.add_run("Later",payload,response,organization_id=owner)
+    assert db.get_run(command["source_run_id"],owner) is None
+    assert dispatch.get_release(actor,item["id"])==item
+    other=auth.create_organization("Other")
+    other_actor=auth.Principal(other,auth.create_account(other,"Dispatcher","dispatcher"),"dispatcher")
+    assert dispatch.list_releases(other_actor)==[]
+    with pytest.raises(HTTPException) as exc:
+        dispatch.get_release(other_actor,item["id"])
+    assert exc.value.status_code==404
+    path=tmp_path/"dispatch-export.json"
+    privacy.export_company(owner,path)
+    exported=json.loads(path.read_text())["dispatches"]
+    assert exported[0]["snapshot"]==item["snapshot"]
+    assert "request_key" not in exported[0] and "request_hash" not in exported[0]
+    assert privacy.inspect(owner)["row_counts"]["dispatches"]==1
+    cancelled=dispatch.cancel(actor,item["id"],1)
+    assert cancelled["snapshot"]==item["snapshot"]
+    with storage.connect() as conn:
+        conn.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",item["id"]))
+    assert privacy.retention(owner,"2020-01-02")["eligible"]["dispatches"]==1
+    assert privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")["deleted"]["dispatches"]==1
+    assert dispatch.list_releases(actor)==[]

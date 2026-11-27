@@ -31,6 +31,7 @@ from pathlib import Path
 from app.api.routes import router, OptimizationRequest, _optimize, get_osrm_base_url, get_matrix_provider
 from app.api.company import router as company_router
 from app.api.planning import router as planning_router
+from app.api.dispatch import router as dispatch_router
 from app.services.jobs import JobManager
 from app.services.durable_jobs import DurableJobManager
 from app.services import job_journal
@@ -175,6 +176,7 @@ async def add_security_headers(request: Request, call_next):
 app.include_router(router)
 app.include_router(company_router)
 app.include_router(planning_router)
+app.include_router(dispatch_router)
 STATIC = Path(__file__).parent / "static"
 app.mount("/assets", StaticFiles(directory=STATIC / "vendor", check_dir=False), name="assets")
 
