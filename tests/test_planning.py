@@ -83,3 +83,42 @@ def test_draft_validation_and_quota(workspace, monkeypatch):
     monkeypatch.setattr(planning, "MAX_SCENARIOS", 1)
     assert client.post(base, json=draft(), headers=ha).status_code == 201
     assert client.post(base, json=draft(), headers=ha).status_code == 409
+
+
+def test_weekly_schedule_generation_and_scope(workspace):
+    client, ha, hv, hb = workspace
+    base = "/api/v1/scenarios"
+    payload = draft("Bakery")
+    payload["scenario"]["orders"].append({"id":"B","lat":48.13,"lon":11.58,"demand":1})
+    item = client.post(base, json=payload, headers=ha).json()
+    url = base + "/" + item["id"]
+    assert item["weekly_schedule"] == {}
+    schedule = {"revision":1,"schedule":{"A":[4,0],"B":[2]}}
+    for headers, status in ((hv,403),(hb,404)):
+        assert client.post(url+"/weekly-schedule",json=schedule,headers=headers).status_code == status
+    for invalid in ({"X":[0]},{"A":[0,0]},{"A":[7]},{"A":[]},{"A":[True]}):
+        assert client.post(url+"/weekly-schedule",json={"revision":1,"schedule":invalid},headers=ha).status_code == 422
+    saved = client.post(url+"/weekly-schedule",json=schedule,headers=ha)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["weekly_schedule"] == {"A":[0,4],"B":[2]}
+    assert saved.json()["revision"] == 2
+    assert "_weekly_schedule" not in saved.json()["scenario"]
+    assert client.post(url+"/weekly-schedule",json=schedule,headers=ha).status_code == 409
+    preview = url+"/delivery-preview?revision=2&delivery_date=2026-11-30"
+    assert client.get(preview,headers=hb).status_code == 404
+    data = client.get(preview,headers=hv).json()
+    assert data["weekday"] == 0 and data["order_count"] == 1
+    assert [o["id"] for o in data["scenario"]["orders"]] == ["A"]
+    assert data["scenario"]["vehicles"] == saved.json()["scenario"]["vehicles"]
+    assert data["scenario"]["scenario_name"] == "Bakery - 2026-11-30"
+    assert client.get(preview,headers=ha).json() == data
+    assert len(client.get(base,headers=ha).json()) == 1
+    assert client.get(url+"/delivery-preview?revision=2&delivery_date=2026-12-01",headers=ha).json()["order_count"] == 0
+    assert client.get(url+"/delivery-preview?revision=1&delivery_date=2026-11-30",headers=ha).status_code == 409
+    assert client.get(url+"/delivery-preview?revision=2&delivery_date=bad",headers=ha).status_code == 422
+    payload["revision"] = 2
+    payload["scenario"]["orders"] = [payload["scenario"]["orders"][1]]
+    updated = client.post(url,json=payload,headers=ha).json()
+    assert updated["weekly_schedule"] == {"B":[2]}
+    cleared = client.post(url+"/weekly-schedule",json={"revision":3,"schedule":{}},headers=ha).json()
+    assert cleared["weekly_schedule"] == {} and cleared["revision"] == 4

@@ -174,7 +174,12 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <dialog id="planningDialog" class="rp-dialog" aria-labelledby="planningHeading"><div class="dialog-head"><h2 id="planningHeading">Planungen</h2><button type="button" id="closePlanning" class="dialog-close" aria-label="Close">×</button></div>
 <p id="draftCurrent" class="section-note"></p><label id="draftNameLabel" for="draftName" class="form-label">Name</label><input id="draftName" class="field" maxlength="120">
 <div class="profile-actions" style="margin-top:10px"><button id="saveDraftCopy" type="button" class="btn btn-secondary">Als Kopie speichern</button><button id="saveDraftUpdate" type="button" class="btn btn-primary">Änderungen speichern</button></div>
-<p id="draftStatus" role="status" class="run-status"></p><div class="section-divider"></div><label id="draftSearchLabel" for="draftSearch" class="form-label">Suchen</label><input id="draftSearch" class="field"><div id="draftList" class="history-list"></div></dialog>
+<p id="draftStatus" role="status" class="run-status"></p><div class="section-divider"></div><label id="draftSearchLabel" for="draftSearch" class="form-label">Suchen</label><input id="draftSearch" class="field"><div id="draftList" class="history-list"></div>
+<section id="weeklyPanel" hidden><div class="section-divider"></div><h3 id="weeklyHeading"></h3><p id="weeklyNote" class="section-note"></p>
+<p id="weeklyTemplate" class="section-note"></p><div id="weeklyGrid" class="route-table-wrap"></div>
+<div class="profile-actions"><button id="weeklySave" type="button" class="btn btn-primary"></button><button id="weeklyClose" type="button" class="btn btn-secondary"></button></div>
+<div class="section-divider"></div><label for="weeklyDate" id="weeklyDateLabel" class="form-label"></label><input type="date" id="weeklyDate" class="field">
+<div id="weeklyCount" class="section-note" aria-live="polite"></div><button id="weeklyGenerate" type="button" class="btn btn-secondary"></button></section></dialog>
 <dialog id="orderDialog" class="rp-dialog" aria-labelledby="orderEditHeading"><div class="dialog-head"><h2 id="orderEditHeading">Aufträge bearbeiten</h2><button type="button" id="closeOrders" class="dialog-close" aria-label="Close">×</button></div>
 <label id="orderSelectLabel" for="orderSelect" class="form-label">Auftrag</label><select id="orderSelect" class="field"></select>
 <form id="orderForm" style="margin-top:14px"><label for="editOrderId" class="form-label">ID</label><input id="editOrderId" class="field" required maxlength="120">
@@ -630,7 +635,76 @@ const planningWords={
  de:{planning:'Planungen',orders:'Aufträge bearbeiten',current:'Aktuell',unsaved:'Nicht gespeicherte Planung',name:'Name',copy:'Als neue Planung speichern',save:'Änderungen speichern',search:'Suchen',open:'Öffnen',remove:'Löschen',confirm:'Diese gespeicherte Planung löschen?',confirmOrder:'Diesen Auftrag entfernen?',replace:'Aktuelle Planung durch gespeicherten Entwurf ersetzen? Nicht gespeicherte Änderungen gehen verloren.',empty:'Keine Treffer',saved:'Planung gespeichert',conflict:'Planung wurde geändert. Neu laden oder als Kopie speichern.',error:'Aktion fehlgeschlagen',newOrder:'Neuer Auftrag',order:'Auftrag',lat:'Breitengrad',lon:'Längengrad',demand:'Menge',service:'Service (Min.)',earliest:'Frühestens (Min.)',latest:'Spätestens (Min.)',priority:'Priorität (0–100)',editNote:'Zeitfenster relativ zum Planungsbeginn. Leer = keine Grenze. Änderungen erfordern eine neue Optimierung.',apply:'Auftrag übernehmen',invalid:'Ungültige oder doppelte Auftragsdaten',limit:'Maximal 250 Aufträge',updated:'Auftrag übernommen',close:'Schließen'},
  en:{planning:'Saved plans',orders:'Edit orders',current:'Current',unsaved:'Unsaved plan',name:'Name',copy:'Save as new plan',save:'Save changes',search:'Search',open:'Open',remove:'Delete',confirm:'Delete this saved plan?',confirmOrder:'Remove this order?',replace:'Replace the current plan with this saved draft? Unsaved changes will be lost.',empty:'No matches',saved:'Plan saved',conflict:'Plan changed. Reload or save as a copy.',error:'Action failed',newOrder:'New order',order:'Order',lat:'Latitude',lon:'Longitude',demand:'Demand',service:'Service (min)',earliest:'Earliest (min)',latest:'Latest (min)',priority:'Priority (0–100)',editNote:'Time windows are relative to planning start. Blank = no bound. Changes require a new optimization.',apply:'Apply order',invalid:'Invalid or duplicate order data',limit:'Maximum 250 orders',updated:'Order applied',close:'Close'}
 };
-let loadedDraft=null,draftCache=[],draftBusy=false;
+let loadedDraft=null,draftCache=[],draftBusy=false,weeklyTemplate=null,weeklyEdits={};
+const weeklyWords={
+ de:{open:'Wochenplan',heading:'Wiederkehrende Lieferungen',note:'Wochentage pro gespeichertem Auftrag auswählen. Ohne Auswahl wird der Auftrag nicht erzeugt. Neue oder umbenannte IDs erneut einplanen. Speichern ändert den Vorlagenstand.',save:'Wochenplan speichern',close:'Wochenplan schließen',date:'Liefertag',generate:'Tagesentwurf laden',count:'Geplante Aufträge',dirty:'Zuerst den Wochenplan speichern.',replace:'Aktuelle Planung durch einen neuen, ungespeicherten Tagesentwurf ersetzen? Die Vorlage bleibt unverändert.',empty:'Keine Aufträge für diesen Tag.',days:['Mo','Di','Mi','Do','Fr','Sa','So']},
+ en:{open:'Weekly schedule',heading:'Recurring deliveries',note:'Select weekdays for each saved order. No selected day means the order is not generated. Schedule new or renamed IDs again. Saving advances the template revision.',save:'Save weekly schedule',close:'Close weekly schedule',date:'Delivery date',generate:'Load daily draft',count:'Scheduled orders',dirty:'Save the weekly schedule first.',replace:'Replace the current plan with a new unsaved daily draft? The template will remain unchanged.',empty:'No orders scheduled for this day.',days:['Mon','Tue','Wed','Thu','Fri','Sat','Sun']}
+};
+function ww(k){return weeklyWords[lang][k]}
+function weeklyDirty(){return !!weeklyTemplate&&JSON.stringify(weeklyEdits)!==JSON.stringify(weeklyTemplate.weekly_schedule||{})}
+function weeklyCount(){
+ const date=$('weeklyDate').value;
+ if(!date||!weeklyTemplate)return null;
+ const weekday=(new Date(date+'T00:00:00Z').getUTCDay()+6)%7;
+ return weeklyTemplate.scenario.orders.filter(o=>(weeklyEdits[o.id]||[]).includes(weekday)).length;
+}
+function refreshWeeklyButtons(){
+ const count=weeklyCount(),dirty=weeklyDirty();
+ $('weeklyCount').textContent=count===null?'':ww('count')+': '+count+(dirty?' · '+ww('dirty'):'');
+ $('weeklySave').disabled=!mayEdit()||draftBusy||!dirty;
+ $('weeklyClose').disabled=draftBusy;$('weeklyDate').disabled=draftBusy;
+ $('weeklyGenerate').disabled=!mayEdit()||draftBusy||dirty||count===null||count===0;
+}
+function renderWeekly(){
+ $('weeklyPanel').hidden=!weeklyTemplate;
+ if(!weeklyTemplate)return;
+ for(const [id,key] of Object.entries({weeklyHeading:'heading',weeklyNote:'note',weeklySave:'save',weeklyClose:'close',weeklyDateLabel:'date',weeklyGenerate:'generate'}))$(id).textContent=ww(key);
+ $('weeklyTemplate').textContent=weeklyTemplate.name+' · v'+weeklyTemplate.revision;
+ const grid=$('weeklyGrid');grid.replaceChildren();
+ const table=document.createElement('table'),head=document.createElement('thead'),hr=document.createElement('tr');
+ hr.append(companyText('th','ID'));for(const day of ww('days'))hr.append(companyText('th',day));head.append(hr);table.append(head);
+ const tbody=document.createElement('tbody');
+ for(const order of weeklyTemplate.scenario.orders){
+  const row=document.createElement('tr');row.append(companyText('td',order.id));
+  for(let d=0;d<7;d++){
+   const cell=document.createElement('td'),box=document.createElement('input');box.type='checkbox';
+   box.setAttribute('aria-label',order.id+' '+ww('days')[d]);box.checked=(weeklyEdits[order.id]||[]).includes(d);
+   box.disabled=draftBusy||!mayEdit();box.onchange=()=>{
+    const days=new Set(weeklyEdits[order.id]||[]);if(box.checked)days.add(d);else days.delete(d);
+    if(days.size)weeklyEdits[order.id]=[...days].sort((a,b)=>a-b);else delete weeklyEdits[order.id];
+    refreshWeeklyButtons();
+   };cell.append(box);row.append(cell);
+  }tbody.append(row);
+ }
+ table.append(tbody);grid.append(table);refreshWeeklyButtons();
+}
+function setWeekly(data){
+ weeklyTemplate=data;weeklyEdits=Object.assign(Object.create(null),JSON.parse(JSON.stringify(data?.weekly_schedule||{})));renderWeekly();
+}
+async function openWeekly(item){
+ if(weeklyDirty()&&!confirm(pw('replace')))return;
+ await draftAction(async()=>setWeekly(await planningRequest('/'+encodeURIComponent(item.id))));
+}
+$('weeklyDate').oninput=refreshWeeklyButtons;
+$('weeklyClose').onclick=()=>{if(!weeklyDirty()||confirm(pw('replace')))setWeekly(null)};
+$('weeklySave').onclick=async()=>{
+ if(!weeklyTemplate||!mayEdit()||!weeklyDirty()||draftBusy)return;
+ const item=weeklyTemplate;
+ await draftAction(async()=>{
+  const data=await planningRequest('/'+encodeURIComponent(item.id)+'/weekly-schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:item.revision,schedule:weeklyEdits})});
+  // Do not promote the revision of a separate, potentially edited open draft.
+  setWeekly(data);await refreshDrafts();$('draftStatus').textContent=pw('saved');
+ });
+};
+$('weeklyGenerate').onclick=async()=>{
+ if(!weeklyTemplate||!mayEdit()||draftBusy||weeklyDirty()||!(weeklyCount()>0)||!confirm(ww('replace')))return;
+ const item=weeklyTemplate,date=$('weeklyDate').value,revision=planRevision;
+ await draftAction(async()=>{
+  const data=await planningRequest('/'+encodeURIComponent(item.id)+'/delivery-preview?revision='+item.revision+'&delivery_date='+encodeURIComponent(date));
+  if(revision!==planRevision||!data.order_count||data.order_count!==data.scenario.orders.length){$('draftStatus').textContent=ww('empty');return}
+  setScenario(data.scenario);setWeekly(null);$('draftName').value=data.scenario.scenario_name;$('planningDialog').close();updateStatus('ready');
+ });
+};
 function pw(k){return planningWords[lang][k]||k}
 function mayEdit(){return workspaceReady&&workspace.role!=='viewer'}
 function draftSnapshot(){
@@ -649,13 +723,15 @@ function renderPlanning(){
  $('saveDraftUpdate').disabled=!mayEdit()||draftBusy||!loadedDraft||!scenario;
  $('draftName').disabled=!mayEdit()||draftBusy;$('closePlanning').disabled=draftBusy;
  if($('orderSelect').options.length)$('orderSelect').options[0].textContent=pw('newOrder');
+ renderWeekly();
  const list=$('draftList');list.replaceChildren();
  if(!$('planningDialog').open)return;
  const q=$('draftSearch').value.trim().toLocaleLowerCase();
  for(const item of draftCache.filter(d=>d.name.toLocaleLowerCase().includes(q))){
   const row=document.createElement('div');row.className='history-card';const info=document.createElement('div');
   info.append(companyText('strong',item.name),companyText('small',new Date(item.updated_at).toLocaleString(lang==='de'?'de-DE':'en-GB')+' · v'+item.revision));
-  row.append(info,planButton('open',()=>openDraft(item),draftBusy),planButton('remove',()=>deleteDraft(item),draftBusy||!mayEdit()));list.append(row);
+  const weekly=planButton('open',()=>openWeekly(item),draftBusy);weekly.textContent=ww('open');
+  row.append(info,planButton('open',()=>openDraft(item),draftBusy),weekly,planButton('remove',()=>deleteDraft(item),draftBusy||!mayEdit()));list.append(row);
  }
  if(!list.children.length)list.append(companyText('p',pw('empty')));
 }
@@ -667,16 +743,16 @@ async function planningRequest(path='',options={}){
 async function refreshDrafts(){draftCache=await planningRequest();renderPlanning()}
 function draftError(e){$('draftStatus').textContent=e.status===409?pw('conflict'):pw('error')+' ('+e.message+')'}
 async function draftAction(action){if(draftBusy)return;draftBusy=true;renderPlanning();try{await action()}catch(e){draftError(e)}finally{draftBusy=false;renderPlanning()}}
-async function openDraft(item){if(scenario&&!confirm(pw('replace')))return;await draftAction(async()=>{const data=await planningRequest('/'+item.id);setScenario(data.scenario);loadedDraft=data;$('draftName').value=data.name;$('planningDialog').close();renderPlanning()})}
+async function openDraft(item){if((scenario||weeklyDirty())&&!confirm(pw('replace')))return;setWeekly(null);await draftAction(async()=>{const data=await planningRequest('/'+item.id);setScenario(data.scenario);loadedDraft=data;$('draftName').value=data.name;$('planningDialog').close();renderPlanning()})}
 async function saveDraft(update){
  if(!mayEdit()||!scenario||update&&!loadedDraft)return;
  const name=$('draftName').value.trim();if(!name){$('draftName').focus();return}
  const payload={name,scenario:draftSnapshot()}, source=scenario, target=loadedDraft;if(update)payload.revision=target.revision;
  await draftAction(async()=>{const data=await planningRequest(update?'/'+target.id:'',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});if(scenario===source){loadedDraft=data;scenario.scenario_name=data.name;}$('draftStatus').textContent=pw('saved');await refreshDrafts()})
 }
-async function deleteDraft(item){if(!mayEdit()||!confirm(pw('confirm')))return;await draftAction(async()=>{await planningRequest('/'+item.id+'?revision='+item.revision,{method:'DELETE'});if(loadedDraft?.id===item.id)loadedDraft=null;await refreshDrafts()})}
-$('openPlanning').onclick=()=>{if(!workspaceReady)return;$('draftName').value=loadedDraft?.name||scenario?.scenario_name||'';$('draftStatus').textContent='';$('planningDialog').showModal();draftAction(refreshDrafts)};
-$('closePlanning').onclick=()=>{if(!draftBusy)$('planningDialog').close()};$('planningDialog').addEventListener('cancel',e=>{if(draftBusy)e.preventDefault()});
+async function deleteDraft(item){if(!mayEdit()||!confirm(pw('confirm')))return;await draftAction(async()=>{await planningRequest('/'+item.id+'?revision='+item.revision,{method:'DELETE'});if(loadedDraft?.id===item.id)loadedDraft=null;if(weeklyTemplate?.id===item.id)setWeekly(null);await refreshDrafts()})}
+$('openPlanning').onclick=()=>{if(!workspaceReady)return;setWeekly(null);$('draftName').value=loadedDraft?.name||scenario?.scenario_name||'';$('draftStatus').textContent='';$('planningDialog').showModal();draftAction(refreshDrafts)};
+$('closePlanning').onclick=()=>{if(!draftBusy&&(!weeklyDirty()||confirm(pw('replace'))))$('planningDialog').close()};$('planningDialog').addEventListener('cancel',e=>{if(draftBusy||(weeklyDirty()&&!confirm(pw('replace'))))e.preventDefault()});
 $('saveDraftCopy').onclick=()=>saveDraft(false);$('saveDraftUpdate').onclick=()=>saveDraft(true);$('draftSearch').oninput=renderPlanning;$('historySearch').oninput=renderHistory;
 function orderForm(index){
  const o=scenario?.orders[index];const values={editOrderId:o?.id||'',editLat:o?.lat??'',editLon:o?.lon??'',editDemand:o?.demand??0,editService:(o?.service_seconds??0)/60,editEarliest:o?.earliest_seconds==null?'':o.earliest_seconds/60,editLatest:o?.latest_seconds==null?'':o.latest_seconds/60,editPriority:o?.priority??0};

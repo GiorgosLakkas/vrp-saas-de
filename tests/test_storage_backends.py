@@ -607,3 +607,26 @@ def test_tenant_erasure_rolls_back_on_unexpected_fk(backend):
     with pytest.raises(Exception):
         privacy.erase_company(owner,confirm=owner,offline=True)
     assert privacy.inspect(owner)["row_counts"]==before
+
+
+def test_weekly_template_cross_backend(backend):
+    from datetime import date
+    from fastapi import HTTPException
+    from app.services import auth, planning
+    org = auth.create_organization("Weekly A")
+    other = auth.create_organization("Weekly B")
+    item = planning.create_scenario(org,"Weekly",{"orders":[{"id":"A"},{"id":"B"}]})
+    result = planning.set_weekly_schedule(org,item["id"],1,{"A":[0],"B":[1]})
+    assert result["revision"] == 2
+    assert planning.get_scenario(org,item["id"]) == result
+    with pytest.raises(HTTPException) as exc:
+        planning.set_weekly_schedule(org,item["id"],1,{})
+    assert exc.value.status_code == 409
+    with pytest.raises(HTTPException) as exc:
+        planning.preview_delivery_date(other,item["id"],2,date(2026,11,30))
+    assert exc.value.status_code == 404
+    preview=planning.preview_delivery_date(org,item["id"],2,date(2026,11,30))
+    assert preview["scenario"]["orders"] == [{"id":"A"}]
+    assert len(planning.list_scenarios(org)) == 1
+    planning.delete_scenario(org,item["id"],2)
+    assert not planning.list_scenarios(org)

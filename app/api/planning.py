@@ -1,5 +1,6 @@
 """Planning draft API; draft validation is distinct from solver feasibility."""
-from typing import Optional
+from datetime import date
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -74,3 +75,21 @@ def update_scenario(scenario_id: str, body: ScenarioUpdate, actor: Principal = D
 def delete_scenario(scenario_id: str, revision: int = Query(ge=1), actor: Principal = Depends(principal)):
     planning.delete_scenario(actor.organization_id, scenario_id, revision)
     return Response(status_code=204)
+
+
+class WeeklyScheduleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1)
+    schedule: dict[str, list[Annotated[int, Field(strict=True, ge=0, le=6)]]] = Field(max_length=MAX_ORDERS)
+
+
+@router.post("/{scenario_id}/weekly-schedule")
+def set_weekly_schedule(scenario_id: str, body: WeeklyScheduleUpdate,
+                        actor: Principal = Depends(principal)):
+    return planning.set_weekly_schedule(actor.organization_id, scenario_id, body.revision, body.schedule)
+
+
+@router.get("/{scenario_id}/delivery-preview")
+def delivery_preview(scenario_id: str, delivery_date: date, revision: int = Query(ge=1),
+                     actor: Principal = Depends(principal)):
+    return planning.preview_delivery_date(actor.organization_id, scenario_id, revision, delivery_date)
