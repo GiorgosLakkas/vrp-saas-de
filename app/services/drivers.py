@@ -271,12 +271,17 @@ def _active_query():
               AND d.status='released'"""
 
 
-def driver_routes(digest,limit=50,offset=0):
+def driver_routes(digest,limit=50,offset=0,delivery_date=None):
     with storage.connect() as db:
         _read_transaction(db)
         driver=_access(db,digest)
-        rows=db.execute(_active_query()+" ORDER BY d.delivery_date DESC,a.id LIMIT ? OFFSET ?",
-                        (driver["organization_id"],driver["id"],limit,offset)).fetchall()
+        predicate=_active_query()
+        params=[driver["organization_id"],driver["id"]]
+        if delivery_date is not None:
+            predicate+=" AND d.delivery_date=?"
+            params.append(delivery_date.isoformat())
+        rows=db.execute(predicate+" ORDER BY d.delivery_date DESC,a.id LIMIT ? OFFSET ?",
+                        (*params,limit,offset)).fetchall()
         return {"driver":{"id":driver["id"],"name":driver["name"]},
                 "assignments":[dict(row) for row in rows]}
 

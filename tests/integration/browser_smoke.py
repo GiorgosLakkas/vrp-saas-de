@@ -199,15 +199,50 @@ def main(base='http://localhost:8000', *, test_tls=False):
         assert driver_page.evaluate("fetch('/api/v1/dispatches').then(r=>r.status)")==401
         driver_page.reload()
         expect(driver_page.locator("#routes")).to_contain_text("2026-12-01")
+        driver_page.locator("#deliveryDate").fill("2026-12-02")
+        driver_page.locator("#applyDate").click()
+        expect(driver_page.locator("#routes")).to_have_text("No active assigned routes.")
+        driver_page.locator("#clearDate").click()
+        expect(driver_page.locator("#routes")).to_contain_text("2026-12-01")
+        driver_page.locator("#routes [data-assignment]").first.click()
+        expect(driver_page.locator("#manifest")).to_be_visible()
+        expect(driver_page.locator("#manifestHeading")).to_contain_text("2026-12-01")
+        expect(driver_page.locator("#manifestStops .stop")).to_have_count(2)
+        expect(driver_page.locator("#manifestStops")).to_contain_text("=1+1")
+        expect(driver_page.locator("#manifestStops")).to_contain_text("Planned arrival")
+        assert driver_page.locator("#manifestStops a").first.get_attribute("href").startswith("https://www.google.com/maps/dir/?")
+        assert driver_page.locator("#manifestStops a").first.get_attribute("rel")=="noopener noreferrer"
+        assert driver_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        driver_page.locator("#de").click()
+        expect(driver_page.locator("#stopHeading")).to_have_text("Lieferstopps")
+        driver_page.locator("#en").click()
+        # The route stays readable while a dispatcher cancels it; refresh
+        # must remove all private manifest fields and navigation links.
         page.once("dialog",lambda dialog:dialog.accept())
         page.locator("#cancelRelease").click()
         expect(page.locator("#releaseStatus")).to_have_text("Release cancelled.", timeout=15000)
         expect(page.locator("#releasedDetails")).to_contain_text("Cancelled")
         driver_page.locator("#refresh").click()
         expect(driver_page.locator("#routes")).to_have_text("No active assigned routes.")
+        expect(driver_page.locator("#manifest")).to_be_hidden()
+        expect(driver_page.locator("#manifestStops a")).to_have_count(0)
+        # A failed logout must not present a falsely signed-out UI or retain private content.
+        logout_url=base+"/api/v1/driver/session/logout"
+        driver_page.route(logout_url,lambda route:route.fulfill(status=503,content_type="application/json",body='{"detail":"test unavailable"}'),times=1)
         driver_page.locator("#logout").click()
+        expect(driver_page.locator("#retryLogout")).to_be_visible()
+        expect(driver_page.locator("#driverLogin")).to_be_hidden()
+        expect(driver_page.locator("#driverHome")).to_be_hidden()
+        expect(driver_page.locator("#message")).to_contain_text("Sign-out not confirmed")
+        assert any(c["name"]=="routepilot_driver_session" for c in driver_context.cookies())
+        # Retry the real request, require successful server response and cookie deletion.
+        with driver_page.expect_response(lambda response: response.url==logout_url and response.request.method=="POST") as logout_response:
+            driver_page.locator("#retryLogout").click()
+        assert logout_response.value.status==200
         expect(driver_page.locator("#driverLogin")).to_be_visible()
+        expect(driver_page.locator("#retryLogout")).to_be_hidden()
         assert not any(c["name"]=="routepilot_driver_session" for c in driver_context.cookies())
+        assert driver_page.evaluate("fetch('/api/v1/driver/routes',{cache:'no-store'}).then(r=>r.status)")==401
         driver_context.close()
         admin_context.close()
         page.locator("#closeDispatches").click()

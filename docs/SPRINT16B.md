@@ -89,5 +89,5 @@ database backup. Tests cover cookie isolation, rotation, expiry, CSRF,
 suspension, cross-backend storage, and actual Chromium sign-in/assignment/
 cancellation/logout under HTTP and HTTPS. No solver or paid dependency change.
 
-Next: mobile manifest interface (16C), execution events (16D), end-to-end
+Next: mobile manifest interface ([16C](SPRINT16C.md)), execution events (16D), end-to-end
 acceptance (16E). No tracking or proof of delivery.

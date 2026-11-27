@@ -54,6 +54,10 @@ def test_driver_access_lifecycle(workspace,monkeypatch):
     assert "snapshot" not in detail and "response" not in detail
     assert "solver_config" not in str(detail)
     assert len(client.get(driver_api,headers=hd).json()["assignments"])==1
+    assert len(client.get(driver_api+"?delivery_date=2026-12-01",headers=hd).json()["assignments"])==1
+    assert client.get(driver_api+"?delivery_date=2026-12-02",headers=hd).json()["assignments"]==[]
+    assert client.get(driver_api+"?delivery_date=invalid",headers=hd).status_code==422
+    assert set(detail["route"]["stops_detail"][0])=={"id","sequence","lat","lon","demand","service_seconds","earliest_seconds","latest_seconds","arrival_seconds","start_service_seconds","departure_seconds"}
     secret2=client.post(base+"/"+two["id"]+"/credential",json={},headers=hm).json()["token"]
     hd2={"Authorization":"Bearer "+secret2}
     assert client.get(route_url,headers=hd2).status_code==404

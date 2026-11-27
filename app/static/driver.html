@@ -1,44 +1,151 @@
 <!doctype html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>RoutePilot Driver</title>
 <style>
-*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f4f7fc;color:#19263d;font:16px/1.5 system-ui,sans-serif}main{max-width:520px;margin:auto;padding:22px}header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 20px}h1{font-size:25px;margin:0 0 12px}h2{font-size:20px}p{color:#53647d}section{background:white;border:1px solid #dce4f1;border-radius:16px;padding:20px;margin-bottom:16px}button,input{font:inherit;border-radius:10px;min-height:46px}button{background:#315cdd;color:white;border:0;padding:10px 15px;font-weight:650;cursor:pointer}button.secondary{background:white;color:#315cdd;border:1px solid #ccd7e9}button:disabled{opacity:.5}input{width:100%;border:1px solid #ccd7e9;padding:12px;margin:8px 0 14px}form button{width:100%}.route{border-top:1px solid #e4e9f2;padding:14px 0}.route strong{display:block}.actions{display:flex;gap:10px;flex-wrap:wrap}#message{color:#a52722;min-height:24px}a{color:#315cdd}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f4f7fc;color:#19263d;font:16px/1.5 system-ui,sans-serif}main{max-width:620px;margin:auto;padding:clamp(12px,4vw,24px)}header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 20px}h1{font-size:25px;margin:0 0 12px}h2{font-size:20px;margin:16px 0 8px}p{color:#53647d;margin:8px 0 14px}section{background:white;border:1px solid #dce4f1;border-radius:16px;padding:clamp(12px,4vw,20px);margin-bottom:16px}button,input,a.nav{font:inherit;border-radius:10px;min-height:46px}button,a.nav{background:#315cdd;color:white;border:0;padding:10px 15px;font-weight:650;cursor:pointer}button.secondary,a.nav.secondary{background:white;color:#315cdd;border:1px solid #ccd7e9}button:disabled{opacity:.5}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #315cdd;outline-offset:2px}input{width:100%;border:1px solid #ccd7e9;padding:12px;margin:8px 0 14px;min-width:0}form button{width:100%}.route{border-top:1px solid #e4e9f2;padding:14px 0;display:grid;gap:8px}.route strong{display:block;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap}#message{color:#a52722;min-height:24px}a{color:#315cdd}a.nav{display:block;text-decoration:none;text-align:center;margin:8px 0}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.metric{background:#f4f7fc;border-radius:10px;padding:10px;overflow-wrap:anywhere}.metric small{display:block;color:#53647d}.metric strong{font-size:18px}.stop-list{list-style:none;margin:0;padding:0}.stop{border:1px solid #dce4f1;border-radius:12px;padding:12px;margin:10px 0;overflow-wrap:anywhere}.stop h3{font-size:17px;margin:0 0 8px}.stop p{font-size:14px;margin:4px 0}.stop .time{font-size:21px;font-weight:700;color:#19263d}.notice{border-left:3px solid #a16a19;padding:8px 12px;background:#fff9ef;color:#604319}.muted{font-size:13px;color:#53647d}.break{border-top:1px solid #dce4f1;padding:8px 0}#manifestStatus{font-size:13px;color:#53647d}#manifestHeading{overflow-wrap:anywhere}#routes,#manifestStops{min-width:0}
 </style></head><body><main>
 <header><strong>RoutePilot Driver</strong><div class="actions"><button id="de" type="button" class="secondary" lang="de">DE</button><button id="en" type="button" class="secondary" lang="en">EN</button></div></header>
 <section id="driverLogin" hidden><h1 id="title"></h1><p id="intro"></p><form id="loginForm"><label for="token" id="tokenLabel"></label><input id="token" type="password" required maxlength="128" autocomplete="off" spellcheck="false"><button id="loginButton" type="submit"></button></form></section>
-<section id="driverHome" hidden><h1 id="homeTitle"></h1><p id="driverName"></p><p id="routeNote"></p><div id="routes"></div><div class="actions"><button id="previous" class="secondary" type="button"></button><button id="next" class="secondary" type="button"></button><button id="refresh" type="button"></button><button id="logout" class="secondary" type="button"></button></div></section>
-<p id="message" role="status" aria-live="polite"></p><a href="/login" id="companyLink"></a>
+<section id="driverHome" hidden><h1 id="homeTitle"></h1><p id="driverName"></p><div class="actions"><button id="refresh" type="button"></button><button id="logout" class="secondary" type="button"></button></div><div id="routePicker"><p id="routeNote"></p><label for="deliveryDate" id="deliveryDateLabel"></label><input id="deliveryDate" type="date"><div class="actions"><button id="applyDate" class="secondary" type="button"></button><button id="clearDate" class="secondary" type="button"></button></div><div id="routes"></div><div class="actions"><button id="previous" class="secondary" type="button"></button><button id="next" class="secondary" type="button"></button></div></div></section>
+<section id="manifest" hidden aria-labelledby="manifestHeading"><button id="backRoutes" class="secondary" type="button"></button><h1 id="manifestHeading" tabindex="-1"></h1><p id="manifestStatus" role="status"></p><p id="manifestNotice" class="notice"></p><div id="manifestMetrics" class="metrics"></div><h2 id="depotHeading"></h2><div id="manifestDepot"></div><h2 id="stopHeading"></h2><ol id="manifestStops" class="stop-list"></ol><h2 id="breakHeading"></h2><div id="manifestBreaks"></div><h2 id="navHeading"></h2><p id="navNotice" class="muted"></p><div id="manifestNavigation"></div></section>
+<p id="message" role="status" aria-live="polite"></p><button id="retryLogout" type="button" class="secondary" hidden></button><a href="/login" id="companyLink"></a>
 </main><script>
 const $=id=>document.getElementById(id);
-const words={en:{title:'Driver sign-in',intro:'Use the driver credential issued by your administrator.',token:'Driver credential',login:'Sign in',home:'Assigned routes',note:'Released routes only. Full delivery manifests will follow; no delivery status updates yet.',refresh:'Refresh',logout:'Sign out',empty:'No active assigned routes.',previous:'Previous',next:'Next',company:'Company sign-in',invalid:'Credential or session invalid, expired or revoked.',error:'Request failed. Refresh or try signing in again.',rate:'Too many requests or sessions. Try again later.',loading:'Loading…'},de:{title:'Fahrer-Anmeldung',intro:'Den Fahrerschlüssel Ihres Administrators verwenden.',token:'Fahrerschlüssel',login:'Anmelden',home:'Zugewiesene Touren',note:'Nur freigegebene Touren. Vollständige Fahrerpläne folgen; noch keine Lieferstatusänderungen.',refresh:'Aktualisieren',logout:'Abmelden',empty:'Keine aktiven zugewiesenen Touren.',previous:'Zurück',next:'Weiter',company:'Unternehmensanmeldung',invalid:'Schlüssel oder Sitzung ungültig, abgelaufen oder widerrufen.',error:'Anfrage fehlgeschlagen. Aktualisieren oder erneut anmelden.',rate:'Zu viele Anfragen oder Sitzungen. Später erneut versuchen.',loading:'Laden…'}};
+const words={
+en:{title:'Driver sign-in',intro:'Use the driver credential issued by your administrator.',token:'Driver credential',login:'Sign in',home:'Assigned routes',note:'Released assignments only. Select a delivery date or view all dates. Confirm your assignment before starting.',refresh:'Refresh',logout:'Sign out',empty:'No active assigned routes.',previous:'Previous',next:'Next',company:'Company sign-in',invalid:'Credential or session invalid, expired or revoked.',error:'Connection or request failed. Route data is hidden until refreshed successfully.',rate:'Too many requests or sessions. Try again later.',loading:'Checking access…',date:'Delivery date',filter:'Filter date',all:'All dates',open:'Open route',back:'Back to routes',notice:'Planned local clock times from the released planning start; not live ETAs. No timezone or daylight-saving adjustment. Review breaks and actual road conditions. No delivery status reporting yet.',stops:'Delivery stops',distance:'Planned distance',duration:'Planned duration',load:'Total demand',units:'Demand units',depot:'Depot',depart:'Planned departure',return:'Planned return',arrival:'Planned arrival',window:'Service window',service:'Planned service',serviceStart:'Service starts',departure:'Planned departure',coords:'Coordinates',noWindow:'No specified window',from:'From',until:'Until',breaks:'Modeled breaks',breakNone:'No modeled breaks listed. Follow actual working-time and rest requirements.',nav:'Route navigation',navNote:'Links send coordinates to Google Maps only when opened. Actual directions may differ. Review the planned stop order, and use only while safely stopped.',leg:'Open route leg',navigate:'Navigate to stop',navigateDepot:'Navigate to depot',unavailable:'Assignment no longer available. Refresh your route list.',checked:'Last checked',day:'day',min:'min',hours:'h',noLinks:'No valid route navigation links.',offline:'Offline — route data hidden. Reconnect and refresh.',signingOut:'Signing out…',logoutFailed:'Sign-out not confirmed. Route data is hidden. Reconnect if needed and retry sign-out before leaving this device.',retryLogout:'Retry sign-out'},
+de:{title:'Fahrer-Anmeldung',intro:'Den Fahrerschlüssel Ihres Administrators verwenden.',token:'Fahrerschlüssel',login:'Anmelden',home:'Zugewiesene Touren',note:'Nur freigegebene Zuweisungen. Liefertag wählen oder alle Tage anzeigen. Zuweisung vor Fahrtbeginn prüfen.',refresh:'Aktualisieren',logout:'Abmelden',empty:'Keine aktiven zugewiesenen Touren.',previous:'Zurück',next:'Weiter',company:'Unternehmensanmeldung',invalid:'Schlüssel oder Sitzung ungültig, abgelaufen oder widerrufen.',error:'Verbindung oder Anfrage fehlgeschlagen. Tourdaten bleiben bis zur erfolgreichen Aktualisierung verborgen.',rate:'Zu viele Anfragen oder Sitzungen. Später erneut versuchen.',loading:'Zugriff wird geprüft…',date:'Liefertag',filter:'Tag filtern',all:'Alle Tage',open:'Tour öffnen',back:'Zurück zu Touren',notice:'Geplante lokale Uhrzeiten ab freigegebenem Planungsbeginn; keine Live-Ankunftszeiten. Keine Zeitzonen- oder Sommerzeitanpassung. Pausen und tatsächliche Straßenbedingungen prüfen. Noch keine Lieferstatusmeldungen.',stops:'Lieferstopps',distance:'Geplante Strecke',duration:'Geplante Dauer',load:'Gesamtbedarf',units:'Bedarfseinheiten',depot:'Depot',depart:'Geplante Abfahrt',return:'Geplante Rückkehr',arrival:'Geplante Ankunft',window:'Servicezeitfenster',service:'Geplante Servicezeit',serviceStart:'Servicebeginn',departure:'Geplante Abfahrt',coords:'Koordinaten',noWindow:'Kein Zeitfenster vorgegeben',from:'Ab',until:'Bis',breaks:'Modellierte Pausen',breakNone:'Keine modellierten Pausen aufgeführt. Tatsächliche Arbeitszeit- und Ruhezeitregeln beachten.',nav:'Tourennavigation',navNote:'Koordinaten werden erst beim Öffnen an Google Maps übermittelt. Tatsächliche Wege können abweichen. Geplante Stoppfolge prüfen; nur im sicheren Stand bedienen.',leg:'Streckenabschnitt öffnen',navigate:'Zum Stopp navigieren',navigateDepot:'Zum Depot navigieren',unavailable:'Zuweisung nicht mehr verfügbar. Tourenliste aktualisieren.',checked:'Zuletzt geprüft',day:'Tag',min:'Min.',hours:'Std.',noLinks:'Keine gültigen Navigationslinks.',offline:'Offline – Tourdaten verborgen. Verbindung herstellen und aktualisieren.',signingOut:'Abmeldung läuft…',logoutFailed:'Abmeldung nicht bestätigt. Tourdaten sind verborgen. Verbindung bei Bedarf herstellen und vor Verlassen des Geräts erneut abmelden.',retryLogout:'Abmeldung wiederholen'}};
 let lang='de';try{lang=localStorage.getItem('routepilot_language')==='en'?'en':'de'}catch(_){}
-let data=null,busy=false,status='',offset=0;const size=25;
+let data=null,detail=null,selected=null,busy=false,logoutPending=false,status='',offset=0,filter='',checkedAt=null,epoch=0,controller=null;const size=25;
 function text(k){return words[lang][k]}
+function el(tag,value,cls){const node=document.createElement(tag);if(value!=null)node.textContent=value;if(cls)node.className=cls;return node}
+function number(value){return Number.isFinite(value)?new Intl.NumberFormat(lang==='de'?'de-DE':'en-GB',{maximumFractionDigits:2}).format(value):'—'}
+// Civil planning-clock arithmetic, deliberately independent of phone timezone/DST.
+// TIME HELPERS START
+function plannedClock(shift,seconds){
+ if(typeof shift!=='string'||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(shift)||!Number.isFinite(seconds)||seconds<0)return '—';
+ const [h,m]=shift.split(':').map(Number),total=h*60+m+Math.floor(seconds/60);
+ if(!Number.isSafeInteger(total))return '—';
+ const day=Math.floor(total/1440),minute=total%1440;
+ return String(Math.floor(minute/60)).padStart(2,'0')+':'+String(minute%60).padStart(2,'0')+(day?' (+'+day+' '+text('day')+')':'');
+}
+function validPoint(lat,lon){return Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180}
+function safeLeg(raw){
+ try{const url=new URL(raw);return url.origin==='https://www.google.com'&&url.pathname==='/maps/dir/'&&!url.username&&!url.password&&url.searchParams.get('api')==='1'?url.href:null}catch(_){return null}
+}
+// TIME HELPERS END
+function navLink(label,href){const link=el('a',label,'nav secondary');link.href=href;link.target='_blank';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';return link}
+function pointLink(lat,lon,label){
+ if(!validPoint(lat,lon))return null;
+ const url=new URL('https://www.google.com/maps/dir/');url.searchParams.set('api','1');url.searchParams.set('destination',lat.toFixed(6)+','+lon.toFixed(6));url.searchParams.set('travelmode','driving');return navLink(label,url.href)
+}
+function metric(label,value){const div=el('div',null,'metric');div.append(el('small',label),el('strong',value));return div}
+function duration(seconds){return Number.isFinite(seconds)&&seconds>=0?Math.floor(seconds/3600)+' '+text('hours')+' '+Math.floor(seconds%3600/60)+' '+text('min'):'—'}
+function windowLabel(shift,stop){
+ const early=stop.earliest_seconds,late=stop.latest_seconds;
+ if(early==null&&late==null)return text('noWindow');
+ if(early==null)return text('until')+' '+plannedClock(shift,late);
+ if(late==null)return text('from')+' '+plannedClock(shift,early);
+ return plannedClock(shift,early)+' – '+plannedClock(shift,late)
+}
+function clearManifest(){
+ detail=null;checkedAt=null;
+ for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();
+ $('manifest').hidden=true;
+}
+function renderManifest(){
+ const root=$('manifest');root.hidden=!detail||busy||!data||!navigator.onLine;if(root.hidden){for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();return}
+ const route=detail.route,shift=detail.shift_start,stops=route.stops_detail;
+ $('manifestHeading').textContent=detail.delivery_date+' · '+route.vehicle_id;
+ $('manifestStatus').textContent=text('checked')+': '+checkedAt.toLocaleTimeString(lang==='de'?'de-DE':'en-GB');
+ $('manifestMetrics').replaceChildren(metric(text('stops'),stops.length),metric(text('distance'),number(route.total_distance_km)+' km'),metric(text('duration'),duration(route.total_duration_seconds)),metric(text('load'),number(stops.reduce((sum,stop)=>sum+stop.demand,0))));
+ const depot=detail.depot;
+ $('manifestDepot').replaceChildren(el('p',depot.address||text('coords')+': '+number(depot.lat)+' / '+number(depot.lon)),el('p',text('depart')+': '+plannedClock(shift,route.depot_departure_seconds)),el('p',text('return')+': '+plannedClock(shift,route.depot_return_seconds)));
+ const depotNav=pointLink(depot.lat,depot.lon,text('navigateDepot'));if(depotNav)$('manifestDepot').append(depotNav);
+ const list=$('manifestStops');list.replaceChildren();
+ for(const stop of stops){
+  const li=el('li',null,'stop');
+  li.append(el('h3',stop.sequence+'. '+stop.id),el('p',text('arrival'), 'muted'),el('div',plannedClock(shift,stop.arrival_seconds),'time'),el('p',text('window')+': '+windowLabel(shift,stop)),el('p',text('serviceStart')+': '+plannedClock(shift,stop.start_service_seconds)+' · '+text('departure')+': '+plannedClock(shift,stop.departure_seconds)),el('p',text('units')+': '+number(stop.demand)+' · '+text('service')+': '+number(stop.service_seconds/60)+' '+text('min')));
+  li.append(el('p',text('coords')+': '+(validPoint(stop.lat,stop.lon)?stop.lat.toFixed(6)+', '+stop.lon.toFixed(6):'—'),'muted'));
+  const link=pointLink(stop.lat,stop.lon,text('navigate'));if(link)li.append(link);list.append(li)
+ }
+ const breaks=$('manifestBreaks');breaks.replaceChildren();
+ for(const pause of route.break_events)breaks.append(el('p',plannedClock(shift,pause.start_seconds)+' – '+plannedClock(shift,pause.end_seconds)+' · '+number(pause.duration_seconds/60)+' '+text('min'),'break'));
+ if(!route.break_events.length)breaks.append(el('p',text('breakNone')));
+ const nav=$('manifestNavigation');nav.replaceChildren();
+ route.navigation_urls.forEach((raw,index)=>{const safe=safeLeg(raw);if(safe)nav.append(navLink(text('leg')+' '+(index+1),safe))});
+ if(!nav.children.length)nav.append(el('p',text('noLinks')));
+}
 function render(){
  document.documentElement.lang=lang;
- for(const [id,key] of Object.entries({title:'title',intro:'intro',tokenLabel:'token',loginButton:'login',homeTitle:'home',routeNote:'note',refresh:'refresh',logout:'logout',previous:'previous',next:'next',companyLink:'company'}))$(id).textContent=text(key);
+ for(const [id,key] of Object.entries({title:'title',intro:'intro',tokenLabel:'token',loginButton:'login',homeTitle:'home',routeNote:'note',refresh:'refresh',logout:'logout',previous:'previous',next:'next',companyLink:'company',deliveryDateLabel:'date',applyDate:'filter',clearDate:'all',backRoutes:'back',manifestNotice:'notice',depotHeading:'depot',stopHeading:'stops',breakHeading:'breaks',navHeading:'nav',navNotice:'navNote'}))$(id).textContent=text(key);
  $('message').textContent=status?text(status):'';
- $('driverLogin').hidden=!!data;$('driverHome').hidden=!data;
- $('loginButton').disabled=busy;$('token').disabled=busy;$('refresh').disabled=busy;$('logout').disabled=busy;$('previous').disabled=busy||offset===0;$('next').disabled=busy||!data||data.assignments.length<size;
+ $('driverLogin').hidden=!!data||busy||logoutPending;$('driverHome').hidden=!data||logoutPending;
+ $('retryLogout').textContent=text('retryLogout');$('retryLogout').hidden=!logoutPending||busy;
+ $('companyLink').hidden=logoutPending;
+ $('routePicker').hidden=!!detail&&!busy;
+ for(const id of ['loginButton','token','refresh','logout','deliveryDate','applyDate','clearDate','backRoutes'])$(id).disabled=busy;
+ $('previous').disabled=busy||offset===0;$('next').disabled=busy||!data||data.assignments.length<size;
  $('driverName').textContent=data?.driver.name||'';$('routes').replaceChildren();
- if(data){for(const a of data.assignments){const row=document.createElement('div');row.className='route';const heading=document.createElement('strong');heading.textContent=a.delivery_date+' · '+a.shift_start;const vehicle=document.createElement('span');vehicle.textContent=a.vehicle_id;row.append(heading,vehicle);$('routes').append(row)}if(!data.assignments.length)$('routes').textContent=text('empty')}
+ if(data&&!busy){for(const a of data.assignments){const row=el('div',null,'route');row.append(el('strong',a.delivery_date+' · '+a.shift_start),el('span',a.vehicle_id));const button=el('button',text('open'));button.type='button';button.dataset.assignment=a.id;button.onclick=()=>openRoute(a.id);row.append(button);$('routes').append(row)}if(!data.assignments.length)$('routes').textContent=text('empty')}
+ renderManifest()
 }
 async function call(path,options={}){
- const response=await fetch('/api/v1/driver'+path,{cache:'no-store',...options});
+ const response=await fetch('/api/v1/driver'+path,{cache:'no-store',...options,signal:controller?.signal});
  if(!response.ok){const error=Error('request');error.status=response.status;throw error}return response.json()
 }
 function post(body){return {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}}
-async function action(fn){
- if(busy)return;busy=true;status='loading';render();
- try{await fn();status=''}catch(e){data=null;offset=0;status=e.status===401?'invalid':e.status===429?'rate':'error'}finally{busy=false;render()}
+function resetPrivate(){data=null;selected=null;clearManifest();offset=0}
+function interrupt(){
+ epoch++;controller?.abort();controller=null;busy=false;resetPrivate();if(logoutPending)status='logoutFailed';render()
 }
-async function load(){data=await call('/routes?limit='+size+'&offset='+offset)}
-$('loginForm').onsubmit=e=>{e.preventDefault();if(busy)return;const token=$('token').value;$('token').value='';action(async()=>{await call('/session/login',post({token}));offset=0;await load()})};
-$('logout').onclick=()=>action(async()=>{data=null;offset=0;await call('/session/logout',{method:'POST'})});
-$('refresh').onclick=()=>action(load);
-$('previous').onclick=()=>action(async()=>{offset=Math.max(0,offset-size);await load()});
-$('next').onclick=()=>action(async()=>{offset+=size;await load()});
+async function action(fn,{initial=false,signingOut=false}={}){
+ if(busy||logoutPending&&!signingOut)return;
+ const generation=++epoch;const requestController=new AbortController();controller=requestController;
+ const timeout=setTimeout(()=>requestController.abort(),15000);
+ busy=true;status=signingOut?'signingOut':'loading';render();
+ try{await fn(generation);if(generation===epoch)status=''}
+ catch(e){if(generation!==epoch)return;const retained=data;clearManifest();selected=null;
+  if(e.status===401||initial){data=null;offset=0}else data=retained;
+  status=logoutPending?'logoutFailed':!navigator.onLine?'offline':e.status===401?'invalid':e.status===404?'unavailable':e.status===429?'rate':'error'
+ }finally{clearTimeout(timeout);if(generation===epoch){busy=false;controller=null;render()}}
+}
+async function load(generation){
+ const query=new URLSearchParams({limit:String(size),offset:String(offset)});if(filter)query.set('delivery_date',filter);
+ const result=await call('/routes?'+query);if(generation===epoch)data=result
+}
+async function loadDetail(id,generation){
+ const result=await call('/routes/'+encodeURIComponent(id));
+ if(generation!==epoch)return;
+ if(result.id!==id||result.driver.id!==data?.driver.id)throw Error('Assignment mismatch');
+ detail=result;selected=id;checkedAt=new Date()
+}
+function openRoute(id){
+ if(!data?.assignments.some(a=>a.id===id)||busy)return;
+ selected=id;clearManifest();action(async generation=>{await loadDetail(id,generation)}).then(()=>{if(detail?.id===id)$('manifestHeading').focus()})
+}
+$('loginForm').onsubmit=e=>{e.preventDefault();if(busy)return;const token=$('token').value;$('token').value='';action(async generation=>{await call('/session/login',post({token}));if(generation!==epoch)return;offset=0;await load(generation)})};
+function signOut(){
+ if(busy)return;
+ logoutPending=true;resetPrivate();
+ action(async generation=>{
+  const result=await call('/session/logout',{method:'POST'});
+  if(generation!==epoch)return;
+  if(result?.ok!==true)throw Error('Logout not confirmed');
+  logoutPending=false;filter='';$('deliveryDate').value='';
+ },{signingOut:true})
+}
+$('logout').onclick=signOut;$('retryLogout').onclick=signOut;
+function refresh(){const id=selected;clearManifest();action(async generation=>{await load(generation);if(generation===epoch&&id){if(data.assignments.some(a=>a.id===id))await loadDetail(id,generation);else{selected=null;const error=Error('assignment');error.status=404;throw error}}})}
+$('refresh').onclick=refresh;
+$('backRoutes').onclick=()=>{selected=null;clearManifest();render();refresh()};
+$('applyDate').onclick=()=>{filter=$('deliveryDate').value;offset=0;selected=null;clearManifest();action(load)};
+$('clearDate').onclick=()=>{filter='';$('deliveryDate').value='';offset=0;selected=null;clearManifest();action(load)};
+$('previous').onclick=()=>{offset=Math.max(0,offset-size);action(load)};
+$('next').onclick=()=>{offset+=size;action(load)};
 for(const key of ['de','en'])$(key).onclick=()=>{lang=key;try{localStorage.setItem('routepilot_language',lang)}catch(_){}render()};
-window.addEventListener('pagehide',()=>{data=null;$('token').value='';$('routes').replaceChildren();$('driverName').textContent=''});
-window.addEventListener('pageshow',e=>{if(e.persisted){data=null;offset=0;action(load)}});
-action(async()=>{try{await load()}catch(e){if(e.status!==401)throw e}});
+window.addEventListener('offline',()=>{interrupt();status=logoutPending?'logoutFailed':'offline';render()});
+window.addEventListener('online',()=>{if(!busy)action(load)});
+window.addEventListener('pagehide',()=>{interrupt();$('token').value=''});
+window.addEventListener('pageshow',e=>{if(e.persisted&&!busy)action(load)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){interrupt()}else if(!busy)action(load)});
+action(async generation=>{try{await load(generation)}catch(e){if(e.status!==401)throw e}},{initial:true});
 </script></body></html>
