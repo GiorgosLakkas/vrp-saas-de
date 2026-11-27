@@ -175,6 +175,9 @@ def set_active(owner,active,*,operator_label):
         db.execute("UPDATE organizations SET active=? WHERE id=?",(int(active),owner))
         cancelled=0
         if not active:
+            # Driver credentials are separate from company access keys.
+            # Resuming a company never restores revoked driver credentials.
+            db.execute("UPDATE drivers SET credential_digest=NULL,credential_expires_at=NULL WHERE organization_id=?",(owner,))
             db.execute("""UPDATE access_keys SET revoked=1 WHERE account_id IN
                           (SELECT id FROM accounts WHERE organization_id=?)""",(owner,))
             db.execute("""DELETE FROM browser_sessions WHERE key_id IN

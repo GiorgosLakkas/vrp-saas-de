@@ -32,6 +32,7 @@ from app.api.routes import router, OptimizationRequest, _optimize, get_osrm_base
 from app.api.company import router as company_router
 from app.api.planning import router as planning_router
 from app.api.dispatch import router as dispatch_router
+from app.api.drivers import management_router as driver_management_router, driver_router
 from app.services.jobs import JobManager
 from app.services.durable_jobs import DurableJobManager
 from app.services import job_journal
@@ -117,7 +118,7 @@ app.add_middleware(operations.RequestMetrics)
 @app.exception_handler(RequestValidationError)
 async def sanitized_validation(request: Request, exc: RequestValidationError):
     # Pydantic's default response may echo the input credential or customer data.
-    if security.production() or request.url.path == "/session/login":
+    if security.production() or request.url.path == "/session/login" or request.url.path.startswith("/api/v1/driver"):
         return JSONResponse({"detail": "Invalid request"}, status_code=422)
     try:
         return await request_validation_exception_handler(request, exc)
@@ -177,6 +178,8 @@ app.include_router(router)
 app.include_router(company_router)
 app.include_router(planning_router)
 app.include_router(dispatch_router)
+app.include_router(driver_management_router)
+app.include_router(driver_router)
 STATIC = Path(__file__).parent / "static"
 app.mount("/assets", StaticFiles(directory=STATIC / "vendor", check_dir=False), name="assets")
 

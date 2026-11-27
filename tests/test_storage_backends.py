@@ -672,3 +672,40 @@ def test_dispatch_cross_backend(backend,tmp_path):
     assert privacy.retention(owner,"2020-01-02")["eligible"]["dispatches"]==1
     assert privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")["deleted"]["dispatches"]==1
     assert dispatch.list_releases(actor)==[]
+
+
+def test_driver_assignments_cross_backend(backend,tmp_path):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from app.api.dispatch import DispatchRelease
+    from app.services import auth, dispatch, drivers, data_lifecycle as privacy, platform_admin
+    from test_dispatch import seed
+    owner=auth.create_organization("Driver company")
+    admin=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(admin,"Driver")
+    issued=drivers.issue_credential(admin,driver["id"],7)
+    digest=auth.digest(issued["token"])
+    command,_,_=seed(owner)
+    release=dispatch.release(admin,DispatchRelease.model_validate(command))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assignments=list(pool.map(lambda _:drivers.assign(admin,release["id"],"V1",driver["id"],1),range(4)))
+    assert len({a["id"] for a in assignments})==1
+    item=assignments[0]
+    assert drivers.driver_route(digest,item["id"])["route"]["stop_ids"]==["A"]
+    path=tmp_path/"driver-export.json"
+    privacy.export_company(owner,path)
+    raw=path.read_text()
+    assert issued["token"] not in raw and digest not in raw
+    data=json.loads(raw)
+    assert data["drivers"][0]["id"]==driver["id"]
+    assert data["driver_assignments"][0]["id"]==item["id"]
+    dispatch.cancel(admin,release["id"],1)
+    with storage.connect() as conn:
+        conn.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    counts=privacy.inspect(owner)["row_counts"]
+    assert counts["driver_assignments"]==0 and counts["drivers"]==1
+    platform_admin.set_active(owner,False,operator_label="test")
+    receipt=privacy.erase_company(owner,confirm=owner,offline=True)
+    assert receipt["deleted_rows"]["drivers"]==1
+    assert privacy.verify_erased(owner)["absent"]
