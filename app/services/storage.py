@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -242,6 +242,43 @@ def _migrate(db):
         db.execute("CREATE UNIQUE INDEX dispatch_active_date_idx ON dispatches(organization_id,delivery_date) WHERE status='released'")
         db.execute("CREATE INDEX dispatch_owner_idx ON dispatches(organization_id,delivery_date,id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (9,))
+    if 10 not in versions:
+        db.execute("""
+            CREATE TABLE drivers (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                name TEXT NOT NULL,
+                active INTEGER NOT NULL CHECK (active IN (0,1)),
+                created_at TEXT NOT NULL,
+                created_by TEXT NOT NULL REFERENCES accounts(id),
+                credential_digest TEXT UNIQUE,
+                credential_expires_at BIGINT,
+                credential_issued_at TEXT,
+                UNIQUE(organization_id,id)
+            )
+        """)
+        db.execute("CREATE INDEX drivers_owner_idx ON drivers(organization_id,id)")
+        db.execute("CREATE UNIQUE INDEX dispatch_owner_identity_idx ON dispatches(organization_id,id)")
+        db.execute("""
+            CREATE TABLE driver_assignments (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                dispatch_id TEXT NOT NULL,
+                driver_id TEXT NOT NULL,
+                vehicle_id TEXT NOT NULL,
+                assigned_at TEXT NOT NULL,
+                assigned_by TEXT NOT NULL REFERENCES accounts(id),
+                revoked_at TEXT,
+                revoked_by TEXT REFERENCES accounts(id),
+                FOREIGN KEY(organization_id,dispatch_id) REFERENCES dispatches(organization_id,id) ON DELETE CASCADE,
+                FOREIGN KEY(organization_id,driver_id) REFERENCES drivers(organization_id,id)
+            )
+        """)
+        db.execute("CREATE INDEX assignments_owner_idx ON driver_assignments(organization_id,dispatch_id,id)")
+        db.execute("CREATE INDEX assignments_driver_idx ON driver_assignments(organization_id,driver_id,id)")
+        db.execute("CREATE UNIQUE INDEX assignments_active_vehicle_idx ON driver_assignments(dispatch_id,vehicle_id) WHERE revoked_at IS NULL")
+        db.execute("CREATE UNIQUE INDEX assignments_active_driver_idx ON driver_assignments(dispatch_id,driver_id) WHERE revoked_at IS NULL")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (10,))
     db.raw.commit()
 
 

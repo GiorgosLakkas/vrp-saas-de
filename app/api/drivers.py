@@ -1,0 +1,77 @@
+"""Company management and separate bearer-only driver route API."""
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.services import drivers
+from app.services.auth import Principal, principal
+
+management_router=APIRouter(prefix="/api/v1",tags=["driver management"],dependencies=[Depends(principal)])
+driver_router=APIRouter(prefix="/api/v1/driver",tags=["driver access"])
+
+
+class DriverCreate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    name:str=Field(min_length=1,max_length=120)
+
+
+class CredentialIssue(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    days:int=Field(default=7,ge=1,le=30,strict=True)
+
+
+class AssignmentCreate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    driver_id:str=Field(min_length=1,max_length=128)
+    vehicle_id:str=Field(min_length=1,max_length=120)
+    revision:int=Field(ge=1,strict=True)
+
+
+@management_router.get("/drivers")
+def list_drivers(actor:Principal=Depends(principal)):
+    return drivers.list_drivers(actor)
+
+
+@management_router.post("/drivers",status_code=201)
+def create_driver(body:DriverCreate,actor:Principal=Depends(principal)):
+    return drivers.create_driver(actor,body.name)
+
+
+@management_router.post("/drivers/{driver_id}/credential")
+def issue_credential(driver_id:str,body:CredentialIssue,actor:Principal=Depends(principal)):
+    return drivers.issue_credential(actor,driver_id,body.days)
+
+
+@management_router.delete("/drivers/{driver_id}/credential")
+def revoke_credential(driver_id:str,actor:Principal=Depends(principal)):
+    return drivers.revoke_credential(actor,driver_id)
+
+
+@management_router.post("/drivers/{driver_id}/disable")
+def disable_driver(driver_id:str,actor:Principal=Depends(principal)):
+    return drivers.revoke_credential(actor,driver_id,disable=True)
+
+
+@management_router.get("/dispatches/{dispatch_id}/assignments")
+def list_assignments(dispatch_id:str,actor:Principal=Depends(principal)):
+    return drivers.list_assignments(actor,dispatch_id)
+
+
+@management_router.post("/dispatches/{dispatch_id}/assignments",status_code=201)
+def assign_route(dispatch_id:str,body:AssignmentCreate,actor:Principal=Depends(principal)):
+    return drivers.assign(actor,dispatch_id,body.vehicle_id,body.driver_id,body.revision)
+
+
+@management_router.post("/dispatches/{dispatch_id}/assignments/{assignment_id}/revoke")
+def revoke_assignment(dispatch_id:str,assignment_id:str,actor:Principal=Depends(principal)):
+    return drivers.unassign(actor,dispatch_id,assignment_id)
+
+
+@driver_router.get("/routes")
+def my_routes(limit:int=Query(default=50,ge=1,le=100),offset:int=Query(default=0,ge=0),
+              digest:str=Depends(drivers.driver_token)):
+    return drivers.driver_routes(digest,limit,offset)
+
+
+@driver_router.get("/routes/{assignment_id}")
+def my_route(assignment_id:str,digest:str=Depends(drivers.driver_token)):
+    return drivers.driver_route(digest,assignment_id)
