@@ -67,6 +67,37 @@ def make_request(graph, n, seed, index, budget, iterations):
             "solver_config":{"time_limit_seconds":budget,"max_iterations":iterations}}
 
 
+PHASES = ("matrix_ms", "solver_wall_ms", "worker_startup_ms", "worker_active_ms",
+          "route_details_ms", "geometry_ms", "pipeline_ms")
+
+
+def performance_metrics(body):
+    perf = body.get("performance")
+    if perf is None:
+        return None
+    result = {"solver_mode": perf["solver_mode"]}
+    if result["solver_mode"] not in ("thread", "isolated"):
+        raise ValueError("invalid solver mode")
+    for name in PHASES:
+        value = perf[name]
+        if value is None and name in ("worker_startup_ms", "worker_active_ms") and result["solver_mode"] == "thread":
+            result[name] = None
+        elif isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            raise ValueError("invalid phase timing")
+        else:
+            result[name] = value
+    return result
+
+
+def queue_metrics(snapshot):
+    created, started, finished = (datetime.fromisoformat(snapshot[key])
+                                  for key in ("created_at", "started_at", "finished_at"))
+    if any(value.tzinfo is None for value in (created, started, finished)) or not created <= started <= finished:
+        raise ValueError("invalid job timestamps")
+    return {"queue_ms": (started-created).total_seconds()*1000,
+            "job_wall_ms": (finished-started).total_seconds()*1000}
+
+
 def inspect_result(request, body):
     orders = {o["id"]:o["demand"] for o in request["orders"]}
     capacities = {v["id"]:v["capacity"] for v in request["vehicles"]}
@@ -104,7 +135,17 @@ def inspect_result(request, body):
     runtime = body["solve_time_ms"]
     if not math.isfinite(runtime) or runtime < 0:
         raise ValueError("invalid solve time")
-    return {"fully_feasible":body["feasible"],"served":len(assigned),
+    # The engine's initial solution is a heuristic baseline, not a customer's
+    # existing manual route. Do not report savings for partial/infeasible plans.
+    comparison = None
+    if body["feasible"] and "initial_distance_km" in body:
+        initial = body["initial_distance_km"]
+        if not isinstance(initial, (int, float)) or not math.isfinite(initial) or initial < 0:
+            raise ValueError("invalid initial distance")
+        comparison = {"initial_distance_km": initial, "served_distance_km": distance,
+                      "distance_change_percent": (initial-distance)/initial*100 if initial > 0 else None}
+    return {"performance": performance_metrics(body), "heuristic_comparison": comparison,
+            "fully_feasible":body["feasible"],"served":len(assigned),
             "matrix":body["matrix_source"],"geometry":body["geometry_source"],
             "warning_count":len(body["warnings"]),"solver_ms":runtime,
             "road_only":body["matrix_source"]=="osrm" and body["geometry_source"]=="osrm" and not body["warnings"]}
@@ -179,6 +220,7 @@ async def observe(client, request, mode):
                         row["outcome"]="job_"+body["status"]
                         row["job_error_status"]=(body.get("error") or {}).get("status_code")
                         return row
+                    row.update(queue_metrics(body))
                     body=body["result"]
                 row.update(inspect_result(request,body),outcome="valid")
     except TimeoutError:
@@ -228,10 +270,20 @@ async def run(args, ids):
                     token=keys[slot][1]
                     async with httpx.AsyncClient(base_url=BASE,timeout=90,headers={"Authorization":"Bearer "+token}) as client:
                         results=[]
+                        demo = None
+                        if args.demo_repeat:
+                            response = await client.get("/api/v1/demo-scenario")
+                            response.raise_for_status()
+                            demo = response.json()
+                            if len(demo["orders"]) != 60:
+                                raise ValueError("expected 60-stop demo")
+                            demo["solver_config"]["time_limit_seconds"] = args.budget
                         for index in range(slot,args.requests,level):
-                            request=make_request(args.graph,n,args.seed,index,args.budget,args.iterations)
+                            request=demo if demo is not None else make_request(args.graph,n,args.seed,index,args.budget,args.iterations)
                             result=await observe(client,request,args.mode)
-                            results.append({"orders":n,"concurrency":level,"index":index,**result})
+                            results.append({"orders":n,"concurrency":level,"index":index,
+                                            "repeat_label": ("first_request" if index == 0 else "repeat_request") if args.demo_repeat else None,
+                                            **result})
                         return results
                 batch=[r for worker_results in await asyncio.gather(*(worker(i) for i in range(level))) for r in worker_results]
                 records.extend(batch)
@@ -248,7 +300,9 @@ async def run(args, ids):
     return {"schema_version":1,"timestamp_utc":datetime.now(timezone.utc).isoformat(),
             "revision":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),
             "client_platform":platform.platform(),"graph_label":args.graph,
-            "mode":args.mode,"seed":args.seed,"solver_budget":args.budget,"max_iterations":args.iterations,
+            "mode":args.mode,"seed":args.seed,"solver_budget":args.budget,
+            "workload":"identical_builtin_demo" if args.demo_repeat else "varying_synthetic_capacity",
+            "max_iterations":None if args.demo_repeat else args.iterations,
             "summary":summaries,"requests":records,"resource_samples":samples,
             "recovery":recovery,"readiness_after":readiness,
             "limitations":["Closed-loop bounded synthetic workload; not open-loop traffic or SLA.",
@@ -269,12 +323,16 @@ def main():
     p.add_argument("--iterations",type=int,default=40)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--strict",action="store_true")
+    p.add_argument("--demo-repeat",action="store_true",
+                   help="Repeat exact built-in 60-stop demo sequentially; only override its solver budget")
     args=p.parse_args()
     if (any(not 2<=n<=(24 if args.graph=="fictional" else 250) for n in args.orders)
         or any(not 1<=c<=8 for c in args.concurrency) or not max(args.concurrency)<=args.requests<=40
         or len(args.orders)*len(args.concurrency)*args.requests>240
         or not 0<args.budget<=60 or not 1<=args.iterations<=10000 or args.seed<0):
         p.error("Invalid bounded workload")
+    if args.demo_repeat and (args.graph!="bavaria" or args.orders!=[60] or args.concurrency!=[1] or args.mode!="jobs" or args.requests<2):
+        p.error("Demo repeat requires Bavaria, 60 orders, concurrency 1, jobs and at least two requests")
     report=asyncio.run(run(args,verify_stack()))
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
@@ -282,6 +340,9 @@ def main():
     if (report["recovery"]["outcome"]!="valid" or not report["recovery"]["road_only"]
         or not report["recovery"]["fully_feasible"] or report["readiness_after"]!=200
         or any(r["outcome"]=="invalid_response" for r in report["requests"])):
+        return 1
+    if args.demo_repeat and any(r.get("performance") is None or "queue_ms" not in r
+                                for r in report["requests"]):
         return 1
     if args.strict and (any(s["valid"]!=s["attempts"] or s["road_only"]!=s["attempts"]
                            or s["fully_feasible"]!=s["attempts"] for s in report["summary"])
