@@ -39,11 +39,21 @@ generation guards prevent late responses after page interruption.
 Navigation URLs restricted to HTTPS www.google.com/maps/dir/ and generated
 coordinate destinations; no external links automatically loaded.
 
+Logout clears private data immediately but does not show the sign-in form
+until the server confirms success. If logout fails or is interrupted,
+the UI explicitly reports that sign-out was not confirmed and permits a
+retry without automatically reloading private route data. This state is
+in-memory only: a reload or new tab may still use an unrevoked session,
+so confirm successful sign-out before leaving a shared device. The timeout
+is bound to its own request controller, not a later request.
+
 ## Validation
 
 API date filter and explicit field allowlist tested. Chromium HTTP and HTTPS
 journey tests date filtering, mobile viewport, ordered manifest, translated
 labels, link safety, cancellation refresh and clearing private DOM.
+Both browser stacks also exercise a simulated failed logout, explicit
+retry, successful logout response, cookie deletion and subsequent HTTP 401.
 Node tests cover civil-clock overnight arithmetic, invalid inputs,
 coordinate range and link validation. New CI required. Real phone,
 real-road, accessibility and customer pilot acceptance still outstanding.
