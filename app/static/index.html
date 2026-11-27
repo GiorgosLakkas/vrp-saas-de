@@ -158,6 +158,15 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="section-divider"></div><h3 id="costHeading">Kostenannahmen</h3><p id="costNote" class="section-note"></p>
 <div class="input-grid"><label><span id="costRateLabel" class="form-label">Variable Kosten €/km</span><input id="costRate" type="number" min="0" max="100" step="any" class="field" placeholder="—"></label>
 <label><span id="costRepeatLabel" class="form-label">Wiederholungen pro Monat</span><input id="costRepeat" type="number" min="1" max="31" step="1" class="field" placeholder="—"></label></div>
+<div class="input-grid">
+<label><span id="costFuelLabel" class="form-label">Verbrauch (l/100 km)</span><input id="costFuel" type="number" min="0" max="200" step="any" class="field" placeholder="—"></label>
+<label><span id="costFuelPriceLabel" class="form-label">Kraftstoff (€/l)</span><input id="costFuelPrice" type="number" min="0" max="20" step="any" class="field" placeholder="—"></label>
+<label><span id="costLaborLabel" class="form-label">Fahrer (€/h)</span><input id="costLabor" type="number" min="0" max="500" step="any" class="field" placeholder="—"></label>
+</div><p id="costComponentsNote" class="section-note"></p>
+<h4 id="costBaselineHeading">Eigener Vergleichsplan</h4><p id="costBaselineNote" class="section-note"></p>
+<div class="input-grid"><label><span id="costBaselineKmLabel" class="form-label">Vergleichsstrecke (km)</span><input id="costBaselineKm" type="number" min="0" max="100000" step="any" class="field" placeholder="—"></label>
+<label><span id="costBaselineHoursLabel" class="form-label">Vergleich (Fahrerstunden)</span><input id="costBaselineHours" type="number" min="0" max="1000" step="any" class="field" placeholder="—"></label></div>
+<label><input id="costBaselineConfirm" type="checkbox"> <span id="costBaselineConfirmLabel"></span></label>
 <div id="costPreview" class="history-list" aria-live="polite"></div>
 <div class="section-divider"></div><h3 id="onboardingHeading">Erste Schritte</h3><p id="onboardingNote" class="section-note"></p><div id="onboardingList" class="history-list"></div>
 <p id="insightsStatus" role="status" class="run-status"></p><button id="refreshInsights" class="btn btn-secondary" type="button">Aktualisieren</button>
@@ -255,7 +264,7 @@ function refreshDispatch(){
  $('optimize').disabled=computeBusy||!workspaceReady||workspace.role==='viewer';
 }
 function clearCurrentResult(reason){
- dispatchSnapshot=null;dispatchReason=reason;result=null;costResultSnapshot=null;lastBrowserMs=null;lastQueueMs=null;
+ dispatchSnapshot=null;dispatchReason=reason;$('costBaselineConfirm').checked=false;result=null;costResultSnapshot=null;lastBrowserMs=null;lastQueueMs=null;
  selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();
  $('manifests').className='manifest-empty';$('manifests').textContent=tr('none');
  $('performanceDetails').textContent='';
@@ -280,7 +289,7 @@ function acceptResult(body,revision,signature){
  if(planRevision!==revision||planSignature()!==signature)return false;
  result=body;dispatchSnapshot=signature;dispatchReason='none';return true;
 }
-function setScenario(data,keepDraft=false){planRevision++;dispatchSnapshot=null;dispatchReason='none';lastBrowserMs=null;lastQueueMs=null;$('performanceDetails').textContent='';if(!keepDraft)loadedDraft=null;scenario=data;result=null;costResultSnapshot=null;selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();$('depotLat').value=data.depot.lat;$('depotLon').value=data.depot.lon;$('depotAddress').value=data.depot.address||'';$('arbzg').checked=!!data.solver_config?.enforce_arbzg_breaks;$('earliestDeparture').value=(data.solver_config?.earliest_departure_seconds||0)/60;$('latestDeparture').value=(data.solver_config?.latest_departure_seconds||0)/60;$('budget').value=data.solver_config?.time_limit_seconds||3;$('budgetLabel').textContent=$('budget').value+'s';fleetRender();showOrders();$('manifests').className='manifest-empty';$('manifests').textContent=tr('none');$('exportManifests').disabled=true;$('exportUnassigned').disabled=true;$('printManifests').disabled=true;Object.entries({distanceKpi:'—',distanceSub:'—',roiKpi:'—',fleetKpi:'—',fleetSub:'—',feasibleKpi:'—',warningCount:'—',speedKpi:'—',sourceKpi:'—'}).forEach(([k,v])=>$(k).textContent=v);plot();updateMapEmpty();updateMapFooter();refreshDispatch();renderCost();}
+function setScenario(data,keepDraft=false){$('costBaselineConfirm').checked=false;planRevision++;dispatchSnapshot=null;dispatchReason='none';lastBrowserMs=null;lastQueueMs=null;$('performanceDetails').textContent='';if(!keepDraft)loadedDraft=null;scenario=data;result=null;costResultSnapshot=null;selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();$('depotLat').value=data.depot.lat;$('depotLon').value=data.depot.lon;$('depotAddress').value=data.depot.address||'';$('arbzg').checked=!!data.solver_config?.enforce_arbzg_breaks;$('earliestDeparture').value=(data.solver_config?.earliest_departure_seconds||0)/60;$('latestDeparture').value=(data.solver_config?.latest_departure_seconds||0)/60;$('budget').value=data.solver_config?.time_limit_seconds||3;$('budgetLabel').textContent=$('budget').value+'s';fleetRender();showOrders();$('manifests').className='manifest-empty';$('manifests').textContent=tr('none');$('exportManifests').disabled=true;$('exportUnassigned').disabled=true;$('printManifests').disabled=true;Object.entries({distanceKpi:'—',distanceSub:'—',roiKpi:'—',fleetKpi:'—',fleetSub:'—',feasibleKpi:'—',warningCount:'—',speedKpi:'—',sourceKpi:'—'}).forEach(([k,v])=>$(k).textContent=v);plot();updateMapEmpty();updateMapFooter();refreshDispatch();renderCost();}
 function fleetRender(){let list=$('vehicleList');list.innerHTML='';(scenario?.vehicles||[]).forEach((v,i)=>{let d=document.createElement('div');d.className='fleet-row';d.innerHTML=`<input aria-label="${tr('vehicleID')}" class="field" value="${esc(v.id)}"><input aria-label="${tr('capacity')}" type="number" min="1" class="field" value="${v.capacity}"><input aria-label="${tr('shiftHours')}" type="number" min="1" max="24" step="0.5" class="field" value="${num(v.max_shift_seconds)/3600||8}"><button class="remove-vehicle" aria-label="${tr('removeVehicle')}">×</button>`;const inputs=d.querySelectorAll('input');inputs[0].oninput=e=>{v.id=e.target.value;invalidatePlan()};inputs[1].oninput=e=>{v.capacity=num(e.target.value);invalidatePlan();showOrders()};inputs[2].oninput=e=>{v.max_shift_seconds=num(e.target.value)*3600;invalidatePlan()};d.querySelector('button').onclick=()=>{if(!mayEdit())return;scenario.vehicles.splice(i,1);invalidatePlan();fleetRender();showOrders()};if(workspace.role==='viewer')d.querySelectorAll('input,button').forEach(el=>el.disabled=true);list.append(d)})}
 $('addVehicle').onclick=()=>{if(!mayEdit())return;if(!scenario)setScenario({depot:{lat:48.1351,lon:11.582,address:''},orders:[],vehicles:[],solver_config:{}});scenario.vehicles.push({id:'VAN-'+(scenario.vehicles.length+1),capacity:100,max_shift_seconds:28800});invalidatePlan();fleetRender();showOrders()};$('budget').oninput=e=>$('budgetLabel').textContent=e.target.value+'s';$('loadDemo').onclick=async()=>{try{let r=await fetch('/api/v1/demo-scenario');if(!r.ok)throw Error(r.status);setScenario(await r.json());updateStatus('ready')}catch(e){updateStatus('error',': '+e.message)}};
 function parseCSV(text){text=text.replace(/^\uFEFF/,'').trim();const lines=text.split(/\r?\n/).filter(Boolean);if(lines.length<2)throw Error(tr('csvEmpty'));const delimiter=(lines[0].match(/;/g)||[]).length>(lines[0].match(/,/g)||[]).length?';':',';function cells(line){let out=[],value='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++}else quoted=!quoted}else if(c===delimiter&&!quoted){out.push(value.trim());value=''}else value+=c}if(quoted)throw Error(tr('csvQuote'));out.push(value.trim());return out}const headers=cells(lines[0]).map(x=>x.trim().toLowerCase());for(const col of ['id','demand'])if(!headers.includes(col))throw Error(tr('csvColumn')+col);
@@ -693,9 +702,14 @@ $('orderForm').onsubmit=e=>{
 };
 $('removeOrder').onclick=()=>{if(!mayEdit())return;const index=Number($('orderSelect').value);if(index<0||!confirm(pw('confirmOrder')))return;const draft=draftSnapshot();draft.orders.splice(index,1);setScenario(draft,true);refreshOrderEditor()};
 const insightWords={
- de:{heading:'Kennzahlen',intro:'Auswertung der letzten gespeicherten Optimierungsversuche (max. 25). Keine tatsächlich gefahrenen Touren.',comparison:'Streckenvergleich',compareNote:'Nur vollständig bediente, modelliert machbare Pläne mit positiver Startstrecke. Vergleich mit der Startlösung des Solvers, nicht mit früher gefahrenen Touren. Mehrfachberechnungen können denselben Auftrag enthalten.',cost:'Kostenannahmen',costNote:'Nur für die aktuelle vollständige, machbare Berechnung. Annahmen gelten bis zum Neuladen der Seite. Keine geschätzten Arbeitsstunden, Fixkosten oder Abonnementkosten enthalten.',rate:'Variable Kosten (€/km)',repeat:'Wiederholungen pro Monat (1–31)',onboarding:'Erste Schritte',onboardNote:'Checkliste für die aktuelle Planung und gespeicherte Aktivitäten.',attempts:'Gespeicherte Versuche',full:'Vollständig bedient & machbar',other:'Nicht vollständig oder nicht machbar',unknown:'Unbekannter Status',excluded:'Vom Streckenvergleich ausgeschlossen',runtime:'Median Rechenzeit (ms)',osrm:'OSRM-Matrix',fallback:'Offline-Schätzung',count:'Vergleichbare Versuche',initial:'Startlösung',optimized:'Optimierte Strecke',change:'Modellierte Streckenänderung (Ersparnis)',empty:'Keine vergleichbaren Versuche',noData:'Noch keine Auswertung geladen',noEstimate:'Keine belastbare Modellschätzung für den aktuellen Plan',enter:'Eigene Kosten und Wiederholungen eingeben',perPlan:'Pro Berechnung',monthly:'Modelliert pro Monat',estimate:'Schätzung, keine realisierte Ersparnis',orders:'Aufträge im aktuellen Plan',fleet:'Fahrzeug im aktuellen Plan',profile:'Flottenprofil gespeichert',draft:'Plan gespeichert',run:'Vollständige machbare Berechnung gespeichert',done:'Erledigt',todo:'Offen',refresh:'Aktualisieren',error:'Auswertung konnte nicht geladen werden',close:'Schließen'},
- en:{heading:'Business insights',intro:'Analysis of the most recent retained optimization attempts (up to 25). Not actual driven routes.',comparison:'Distance comparison',compareNote:'Only fully served, modeled-feasible plans with a positive initial distance. Compared with the solver initial solution, not previously driven routes. Repeated calculations may include the same orders.',cost:'Cost assumptions',costNote:'For the current complete, feasible calculation only. Assumptions last until page reload. No estimated labor hours, fixed costs or subscription charges included.',rate:'Variable cost (€/km)',repeat:'Repetitions per month (1–31)',onboarding:'Getting started',onboardNote:'Checklist based on the current plan and saved activity.',attempts:'Retained attempts',full:'Fully served & feasible',other:'Incomplete or infeasible',unknown:'Unknown outcome',excluded:'Excluded from distance comparison',runtime:'Median solve time (ms)',osrm:'OSRM matrix',fallback:'Offline estimate',count:'Comparable attempts',initial:'Initial solution',optimized:'Optimized distance',change:'Modeled distance change (saving)',empty:'No comparable attempts',noData:'No insights loaded yet',noEstimate:'No valid modeled estimate for the current plan',enter:'Enter your own costs and repetitions',perPlan:'Per calculation',monthly:'Modeled per month',estimate:'Estimate, not realized savings',orders:'Orders in the current plan',fleet:'Vehicle in the current plan',profile:'Fleet profile saved',draft:'Plan saved',run:'Complete feasible calculation saved',done:'Done',todo:'To do',refresh:'Refresh',error:'Could not load insights',close:'Close'}
+ de:{heading:'Kennzahlen',intro:'Auswertung der letzten gespeicherten Optimierungsversuche (max. 25). Keine tatsächlich gefahrenen Touren.',comparison:'Streckenvergleich',compareNote:'Nur vollständig bediente, modelliert machbare Pläne mit positiver Startstrecke. Vergleich mit der Startlösung des Solvers, nicht mit früher gefahrenen Touren. Mehrfachberechnungen können denselben Auftrag enthalten.',cost:'Kostenannahmen',costNote:'Nur für die aktuelle vollständige, machbare Berechnung. Annahmen gelten bis zum Neuladen der Seite. Keine Fixkosten, Steuern oder Abonnementkosten enthalten.',rate:'Variable Fahrzeugkosten (€/km)',repeat:'Wiederholungen pro Monat (1–31)',onboarding:'Erste Schritte',onboardNote:'Checkliste für die aktuelle Planung und gespeicherte Aktivitäten.',attempts:'Gespeicherte Versuche',full:'Vollständig bedient & machbar',other:'Nicht vollständig oder nicht machbar',unknown:'Unbekannter Status',excluded:'Vom Streckenvergleich ausgeschlossen',runtime:'Median Rechenzeit (ms)',osrm:'OSRM-Matrix',fallback:'Offline-Schätzung',count:'Vergleichbare Versuche',initial:'Startlösung',optimized:'Optimierte Strecke',change:'Modellierte Streckenänderung (Ersparnis)',empty:'Keine vergleichbaren Versuche',noData:'Noch keine Auswertung geladen',noEstimate:'Keine belastbare Modellschätzung für den aktuellen Plan',enter:'Eigene Kosten und Wiederholungen eingeben',perPlan:'Pro Berechnung',monthly:'Modelliert pro Monat',estimate:'Schätzung, keine realisierte Ersparnis',orders:'Aufträge im aktuellen Plan',fleet:'Fahrzeug im aktuellen Plan',profile:'Flottenprofil gespeichert',draft:'Plan gespeichert',run:'Vollständige machbare Berechnung gespeichert',done:'Erledigt',todo:'Offen',refresh:'Aktualisieren',error:'Auswertung konnte nicht geladen werden',close:'Schließen'},
+ en:{heading:'Business insights',intro:'Analysis of the most recent retained optimization attempts (up to 25). Not actual driven routes.',comparison:'Distance comparison',compareNote:'Only fully served, modeled-feasible plans with a positive initial distance. Compared with the solver initial solution, not previously driven routes. Repeated calculations may include the same orders.',cost:'Cost assumptions',costNote:'For the current complete, feasible calculation only. Assumptions last until page reload. Excludes fixed costs, taxes and subscription charges.',rate:'Variable vehicle cost (€/km)',repeat:'Repetitions per month (1–31)',onboarding:'Getting started',onboardNote:'Checklist based on the current plan and saved activity.',attempts:'Retained attempts',full:'Fully served & feasible',other:'Incomplete or infeasible',unknown:'Unknown outcome',excluded:'Excluded from distance comparison',runtime:'Median solve time (ms)',osrm:'OSRM matrix',fallback:'Offline estimate',count:'Comparable attempts',initial:'Initial solution',optimized:'Optimized distance',change:'Modeled distance change (saving)',empty:'No comparable attempts',noData:'No insights loaded yet',noEstimate:'No valid modeled estimate for the current plan',enter:'Enter your own costs and repetitions',perPlan:'Per calculation',monthly:'Modeled per month',estimate:'Estimate, not realized savings',orders:'Orders in the current plan',fleet:'Vehicle in the current plan',profile:'Fleet profile saved',draft:'Plan saved',run:'Complete feasible calculation saved',done:'Done',todo:'To do',refresh:'Refresh',error:'Could not load insights',close:'Close'}
 };
+const costWords={
+ de:{fuel:'Verbrauch (l/100 km)',fuelPrice:'Kraftstoffpreis (€/l)',labor:'Fahrer-Vollkostensatz (€/h)',components:'Optional: Verbrauch und Preis gemeinsam eingeben. Dann Kraftstoff aus den Fahrzeugkosten je km ausschließen. Leere Fahrer- oder Kraftstoffannahmen werden nicht berechnet. Fahrerzeit enthält Fahrt, Service, Wartezeit und Pausen.',baseline:'Eigener Vergleichsplan (optional)',baselineNote:'Nur für warnungsfreie Straßenrouten. Geben Sie die Gesamtstrecke und bei berechneten Fahrerkosten die gesamten bezahlten Fahrerstunden für dieselbe vollständig bediente Auftragsmenge ein. Keine automatische Prüfung Ihrer Angaben.',baselineKm:'Vergleichsstrecke (km)',baselineHours:'Vergleich (Fahrerstunden)',confirm:'Ich bestätige gleiche Aufträge, vergleichbare Bedingungen und vollständige Bedienung.',invalid:'Kostenannahmen ungültig oder unvollständig. Verbrauch und Kraftstoffpreis gemeinsam eingeben.',total:'Modellierte Kosten pro Plan',perStop:'Modellierte Kosten je Auftrag',monthCost:'Modellierte Kosten pro Monat',vehicle:'Fahrzeugkosten',fuelCost:'Kraftstoffkosten',fuelLiters:'Kraftstoffbedarf (l)',laborCost:'Fahrerkosten',driverHours:'Fahrerstunden (inkl. Pausen)',activeVehicles:'Eingesetzte Fahrzeuge / verfügbar',capacityUsed:'Auslastung eingesetzter Fahrzeuge',excluded:'Nicht eingegebene Kostenbestandteile sind nicht enthalten.',heuristic:'Nur Streckenersparnis gegenüber Solver-Startlösung (keine Zeitersparnis).',manual:'Vergleich mit Ihren Angaben, nicht verifizierte Ist-Kosten.',baselinePending:'Vergleich nicht verfügbar: Straßendaten, vollständige Angaben und Bestätigung erforderlich.',baselineCost:'Modellierte Vergleichskosten pro Plan',hoursDelta:'Modellierte Fahrerstunden-Differenz (h)',kmDelta:'Modellierte Strecken-Differenz (km)',notIncluded:'Nicht berechnet',savingPlan:'Modellierte Ersparnis pro Plan',savingMonth:'Modellierte Ersparnis pro Monat'},
+ en:{fuel:'Consumption (L/100 km)',fuelPrice:'Fuel price (€/L)',labor:'Loaded driver cost (€/h)',components:'Optional: enter fuel consumption and price together. If supplied, exclude fuel from the variable vehicle rate. Blank labor or fuel assumptions are omitted. Driver hours include driving, service, waiting and breaks.',baseline:'Your comparison plan (optional)',baselineNote:'For warning-free road routes only. Enter total distance and, if modeling labor, total paid driver hours for the same fully served orders. Your inputs are not independently verified.',baselineKm:'Baseline distance (km)',baselineHours:'Baseline driver hours',confirm:'I confirm the same orders, comparable conditions and complete service.',invalid:'Invalid or incomplete cost assumptions. Enter both consumption and fuel price together.',total:'Modeled cost per plan',perStop:'Modeled cost per delivery',monthCost:'Modeled monthly cost',vehicle:'Vehicle cost',fuelCost:'Fuel cost',fuelLiters:'Fuel volume (L)',laborCost:'Driver cost',driverHours:'Driver hours (including breaks)',activeVehicles:'Vehicles used / available',capacityUsed:'Used-vehicle capacity utilization',excluded:'Unspecified cost components are excluded.',heuristic:'Distance-only savings against the solver initial solution (no time savings).',manual:'Comparison with your inputs, not verified actual costs.',baselinePending:'Comparison unavailable: road routing, complete inputs and confirmation required.',baselineCost:'Modeled baseline cost per plan',hoursDelta:'Modeled driver hours difference (h)',kmDelta:'Modeled distance difference (km)',notIncluded:'Not calculated',savingPlan:'Modeled savings per plan',savingMonth:'Modeled monthly savings'}
+};
+function costWord(k){return costWords[lang][k]||k}
 let insightsData=null,insightsBusy=false,costResultSnapshot=null,subscriptionData=null;
 function iw(k){return insightWords[lang][k]||k}
 function insightLine(parent,label,value){const row=document.createElement('div');row.className='history-card';row.append(companyText('span',label),companyText('strong',String(value)));parent.append(row)}
@@ -707,14 +721,80 @@ function comparableCurrent(){
  const values=[r.initial_distance_km,r.optimized_distance_km,r.served_distance_km];
  return values.every(v=>Number.isFinite(v)&&v>=0)&&r.initial_distance_km>0&&Math.abs(r.optimized_distance_km-r.served_distance_km)<=Math.max(1e-6,1e-8*Math.max(r.optimized_distance_km,r.served_distance_km))&&['osrm','fallback'].includes(r.matrix_source)
 }
+// BEGIN pure cost model (also exercised by Node regression tests)
+function calculateOperatingCost(result,vehicles,inputs){
+ const valid=(x,max)=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=max;
+ const {rate,repeat,fuel,fuelPrice,labor,baselineKm,baselineHours,confirmed}=inputs;
+ if(!valid(rate,100)||!Number.isInteger(repeat)||repeat<1||repeat>31||
+    (fuel===null)!==(fuelPrice===null)||(fuel!==null&&(!valid(fuel,200)||!valid(fuelPrice,20)))||
+    (labor!==null&&!valid(labor,500)))return null;
+ if(!result||result.feasible!==true||result.served_routes_feasible!==true||
+    !Number.isInteger(result.served_orders_count)||result.served_orders_count<=0||
+    result.unassigned_orders_count!==0||!Array.isArray(result.unassigned_orders)||result.unassigned_orders.length||
+    !Array.isArray(result.routes)||!Array.isArray(vehicles))return null;
+ const cap=new Map(vehicles.map(v=>[v.id,v.capacity]));
+ if(cap.size!==vehicles.length||!vehicles.length)return null;
+ const used=new Set(),stops=new Set();
+ let km=0,seconds=0,load=0,capacity=0;
+ for(const route of result.routes){
+  if(route.dispatchable!==true||!Array.isArray(route.stop_ids)||!route.stop_ids.length||
+     used.has(route.vehicle_id)||!cap.has(route.vehicle_id))return null;
+  const c=cap.get(route.vehicle_id);
+  if(!valid(c,Number.MAX_VALUE)||c<=0||!valid(route.total_load,c+1e-6)||
+     !valid(route.total_distance_km,Number.MAX_VALUE)||!valid(route.total_duration_seconds,Number.MAX_VALUE))return null;
+  used.add(route.vehicle_id);
+  for(const id of route.stop_ids){if(stops.has(id))return null;stops.add(id)}
+  km+=route.total_distance_km;seconds+=route.total_duration_seconds;
+  load+=route.total_load;capacity+=c;
+ }
+ if(stops.size!==result.served_orders_count||!used.size||!Number.isFinite(capacity)||!Number.isFinite(load)||
+    !valid(result.served_distance_km,Number.MAX_VALUE)||
+    Math.abs(result.served_distance_km-km)>Math.max(1e-6,km*1e-8))return null;
+ const hours=seconds/3600,kmRate=rate+(fuel===null?0:fuel*fuelPrice/100);
+ const vehicleCost=km*rate,liters=fuel===null?null:km*fuel/100;
+ const fuelCost=liters===null?null:liters*fuelPrice,laborCost=labor===null?null:hours*labor;
+ const total=vehicleCost+(fuelCost??0)+(laborCost??0);
+ const requested=baselineKm!==null||baselineHours!==null||confirmed;
+ let comparison=null;
+ if(requested){
+  if(confirmed&&result.matrix_source==='osrm'&&result.geometry_source==='osrm'&&
+     Array.isArray(result.warnings)&&result.warnings.length===0&&valid(baselineKm,100000)&&
+     (labor===null?baselineHours===null:valid(baselineHours,1000))){
+   const baselineCost=baselineKm*kmRate+(labor===null?0:baselineHours*labor);
+   comparison={kind:'manual',baselineCost,kmDelta:baselineKm-km,hoursDelta:labor===null?null:baselineHours-hours,per:baselineCost-total};
+  }
+ }else if(valid(result.initial_distance_km,Number.MAX_VALUE)&&result.initial_distance_km>0){
+  comparison={kind:'heuristic',per:(result.initial_distance_km-km)*kmRate};
+ }
+ if(comparison)comparison.month=comparison.per*repeat;
+ const model={km,hours,vehicleCost,liters,fuelCost,laborCost,total,perStop:total/stops.size,monthly:total*repeat,
+              used:used.size,available:vehicles.length,utilization:100*load/capacity,requested,comparison};
+ if(Object.values(model).some(x=>typeof x==='number'&&!Number.isFinite(x))||
+    (comparison&&Object.values(comparison).some(x=>typeof x==='number'&&!Number.isFinite(x))))return null;
+ return model;
+}
+// END pure cost model
 function renderCost(){
  const preview=$('costPreview');preview.replaceChildren();$('roiKpi').textContent='—';
  if(!comparableCurrent()){preview.append(companyText('p',iw('noEstimate')));return}
- const rate=$('costRate'),repeat=$('costRepeat'),a=rate.valueAsNumber,b=repeat.valueAsNumber;
- if(!rate.value||!repeat.value||!rate.validity.valid||!repeat.validity.valid||!Number.isFinite(a)||!Number.isInteger(b)){preview.append(companyText('p',iw('enter')));return}
- const per=(result.initial_distance_km-result.optimized_distance_km)*a,month=per*b;
- $('roiKpi').textContent=money(month);
- insightLine(preview,iw('perPlan'),money(per));insightLine(preview,iw('monthly'),money(month));
+ const read=id=>{const el=$(id);return el.validity.badInput||!el.validity.valid?NaN:el.value===''?null:el.valueAsNumber};
+ const inputs={rate:read('costRate'),repeat:read('costRepeat'),fuel:read('costFuel'),fuelPrice:read('costFuelPrice'),
+               labor:read('costLabor'),baselineKm:read('costBaselineKm'),baselineHours:read('costBaselineHours'),confirmed:$('costBaselineConfirm').checked};
+ if(inputs.rate===null||inputs.repeat===null){preview.append(companyText('p',iw('enter')));return}
+ const m=calculateOperatingCost(result,scenario.vehicles,inputs);
+ if(!m){preview.append(companyText('p',costWord('invalid')));return}
+ const line=(key,value)=>insightLine(preview,costWord(key),value);
+ const optional=(value,format)=>value===null?costWord('notIncluded'):format(value);
+ line('driverHours',fmt(m.hours));line('activeVehicles',m.used+' / '+m.available);line('capacityUsed',fmt(m.utilization)+'%');
+ line('vehicle',money(m.vehicleCost));line('fuelLiters',optional(m.liters,fmt));line('fuelCost',optional(m.fuelCost,money));
+ line('laborCost',optional(m.laborCost,money));line('total',money(m.total));line('perStop',money(m.perStop));line('monthCost',money(m.monthly));
+ preview.append(companyText('small',costWord('excluded')));
+ if(m.comparison){
+  const c=m.comparison;
+  if(c.kind==='manual'){line('baselineCost',money(c.baselineCost));line('kmDelta',fmt(c.kmDelta));line('hoursDelta',optional(c.hoursDelta,fmt))}
+  preview.append(companyText('p',costWord(c.kind)));
+  line('savingPlan',money(c.per));line('savingMonth',money(c.month));$('roiKpi').textContent=money(c.month);
+ }else if(m.requested){preview.append(companyText('p',costWord('baselinePending')))}
  preview.append(companyText('small',iw('estimate')+' · '+iw(result.matrix_source)));
 }
 function renderSubscription(){
@@ -736,6 +816,7 @@ function renderInsights(){
  renderSubscription();
  const labels={openInsights:'heading',configureCosts:'cost',insightsHeading:'heading',insightsIntro:'intro',comparisonHeading:'comparison',comparisonNote:'compareNote',costHeading:'cost',costNote:'costNote',costRateLabel:'rate',costRepeatLabel:'repeat',onboardingHeading:'onboarding',onboardingNote:'onboardNote',refreshInsights:'refresh'};
  for(const [id,key] of Object.entries(labels))$(id).textContent=iw(key);
+ for(const [id,key] of Object.entries({costFuelLabel:'fuel',costFuelPriceLabel:'fuelPrice',costLaborLabel:'labor',costComponentsNote:'components',costBaselineHeading:'baseline',costBaselineNote:'baselineNote',costBaselineKmLabel:'baselineKm',costBaselineHoursLabel:'baselineHours',costBaselineConfirmLabel:'confirm'}))$(id).textContent=costWord(key);
  $('closeInsights').setAttribute('aria-label',iw('close'));$('refreshInsights').disabled=insightsBusy;
  renderCost();
  const summary=$('insightsSummary'),groups=$('insightsGroups'),onboard=$('onboardingList');summary.replaceChildren();groups.replaceChildren();onboard.replaceChildren();
@@ -759,7 +840,9 @@ async function refreshInsights(){
 }
 function showInsights(){if(!$('insightsDialog').open)$('insightsDialog').showModal();refreshInsights()}
 $('openInsights').onclick=showInsights;$('configureCosts').onclick=showInsights;$('closeInsights').onclick=()=>$('insightsDialog').close();
-$('refreshInsights').onclick=refreshInsights;$('costRate').oninput=renderCost;$('costRepeat').oninput=renderCost;
+$('refreshInsights').onclick=refreshInsights;
+for(const id of ['costRate','costRepeat','costFuel','costFuelPrice','costLabor','costBaselineKm','costBaselineHours','costBaselineConfirm'])$(id).addEventListener('input',renderCost);
+for(const id of ['costBaselineKm','costBaselineHours'])$(id).addEventListener('input',()=>{$('costBaselineConfirm').checked=false;renderCost()});
 for(const id of ['depotLat','depotLon','depotAddress','budget','arbzg','earliestDeparture','latestDeparture','shiftStart'])$(id).addEventListener('input',invalidatePlan);
 window.addEventListener('beforeprint',refreshDispatch);
 $('manifests').addEventListener('click',e=>{if(e.target.closest('a')&&!dispatchReady())e.preventDefault()});
