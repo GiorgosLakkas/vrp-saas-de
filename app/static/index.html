@@ -134,7 +134,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
         <div id="map" class="map-frame"><div id="mapEmpty" class="map-empty" aria-live="polite"><div class="map-empty-symbol" aria-hidden="true">⌖</div><b id="mapEmptyTitle"></b><span id="mapEmptySub"></span></div></div><div id="mapFooter" class="map-foot" data-i18n="mapNote">Routenlinien zeigen Stoppreihenfolge, nicht straßengenaue Navigation.</div>
       </section>
       <section class="panel"><div class="panel-heading manifest-top"><div><h2 data-i18n="manifest">Fahrermanifeste & Tourendetails</h2><p data-i18n="manifestSubtitle">Touren, Auslastung und Zeitplan je Fahrzeug</p></div><div class="manifest-actions"><button type="button" id="printManifests" disabled class="btn btn-secondary" data-i18n="print">Drucken / PDF</button><button type="button" id="exportManifests" disabled class="btn btn-secondary" data-i18n="export">Fahrermanifest exportieren (CSV)</button><button type="button" id="exportUnassigned" disabled class="btn btn-secondary" data-i18n="exportUnassigned">Nicht zugewiesene Aufträge (CSV)</button></div></div>
-        <div class="manifest-body"><p id="dispatchStatus" role="status" aria-live="polite"></p><div id="manifests" class="manifest-empty" data-i18n="none">Noch keine Touren geplant.</div></div>
+        <div class="manifest-body"><p id="dispatchStatus" role="status" aria-live="polite"></p><label id="dispatchReviewPanel" hidden><input id="dispatchReview" type="checkbox"> <span id="dispatchReviewLabel"></span></label><div id="manifests" class="manifest-empty" data-i18n="none">Noch keine Touren geplant.</div></div>
       </section>
     </div>
   </div>
@@ -248,28 +248,42 @@ rows.map((o,i)=>'<tr><td>'+String(i+1)+'</td><td>'+esc(o.id)+'</td><td>'+fmt(o.d
 let lastBrowserMs=null,lastQueueMs=null;
 let computeBusy=false,planRevision=0,dispatchSnapshot=null,dispatchReason='none';
 const dispatchWords={
- de:{none:'Noch keine aktuelle Berechnung.',changed:'Plan geändert. Vor der Disposition neu berechnen.',busy:'Berechnung läuft. Fahrerexport gesperrt.',failed:'Berechnung nicht bestätigt. Auftragsstatus prüfen und neu berechnen.',history:'Historisches Ergebnis – nur zur Ansicht. Neu berechnen.',unsafe:'Fahrerexport gesperrt: vollständige Machbarkeit, Straßendaten und Warnungsfreiheit erforderlich.',ready:'Aktuelle Berechnung. Touren und tatsächliche Bedingungen prüfen.'},
- en:{none:'No current calculation.',changed:'Plan changed. Recalculate before dispatch.',busy:'Calculation in progress. Driver export blocked.',failed:'Calculation not confirmed. Check Jobs and recalculate.',history:'Historical result — review only. Recalculate before dispatch.',unsafe:'Driver export blocked: complete feasibility, road routing and no warnings required.',ready:'Current calculation. Review routes and actual conditions before dispatch.'}
+ de:{none:'Noch keine aktuelle Berechnung.',changed:'Plan geändert. Vor der Disposition neu berechnen.',busy:'Berechnung läuft. Fahrerexport gesperrt.',failed:'Berechnung nicht bestätigt. Auftragsstatus prüfen und neu berechnen.',history:'Historisches Ergebnis – nur zur Ansicht. Neu berechnen.',unsafe:'Fahrerexport gesperrt: vollständige Machbarkeit, Straßendaten und keine blockierenden Warnungen erforderlich.',review:'Pausenhinweis prüfen und bestätigen, bevor Sie exportieren.',ready:'Aktuelle Berechnung. Touren und tatsächliche Bedingungen prüfen.'},
+ en:{none:'No current calculation.',changed:'Plan changed. Recalculate before dispatch.',busy:'Calculation in progress. Driver export blocked.',failed:'Calculation not confirmed. Check Jobs and recalculate.',history:'Historical result — review only. Recalculate before dispatch.',unsafe:'Driver export blocked: complete feasibility, road routing and no blocking warnings required.',review:'Review and acknowledge the break advisory before exporting.',ready:'Current calculation. Review routes and actual conditions before dispatch.'}
 };
 function planSignature(){return JSON.stringify({draft:draftSnapshot(),shiftStart:$('shiftStart').value})}
 function currentResult(){return !!result&&!computeBusy&&dispatchSnapshot!==null&&dispatchSnapshot===planSignature()}
-function dispatchReady(){
+// BEGIN pure dispatch warning policy
+const BREAK_REVIEW_ADVISORY="Modeled breaks affect ETAs; verify safe stopping locations and service interruptions. Driving-time rules, daily/weekly rest and legal compliance are not validated.";
+function dispatchWarningPolicy(warnings){
+ if(!Array.isArray(warnings))return 'blocked';
+ if(!warnings.length)return 'clear';
+ return warnings.length===1&&warnings[0]===BREAK_REVIEW_ADVISORY?'review':'blocked';
+}
+// END pure dispatch warning policy
+function dispatchBaseReady(){
  const r=result;
  return workspaceReady&&currentResult()&&$('shiftStart').validity.valid&&!!$('shiftStart').value&&
  r.feasible===true&&r.served_routes_feasible===true&&r.served_orders_count===scenario.orders.length&&
  r.unassigned_orders_count===0&&Array.isArray(r.unassigned_orders)&&r.unassigned_orders.length===0&&
- r.matrix_source==='osrm'&&r.geometry_source==='osrm'&&Array.isArray(r.warnings)&&r.warnings.length===0&&r.routes.some(x=>x.dispatchable===true);
+ r.matrix_source==='osrm'&&r.geometry_source==='osrm'&&dispatchWarningPolicy(r.warnings)!=='blocked'&&r.routes.some(x=>x.dispatchable===true)&&!r.routes.some(x=>x.break_events_truncated===true);
+}
+function dispatchReady(){
+ return dispatchBaseReady()&&(dispatchWarningPolicy(result.warnings)==='clear'||$('dispatchReview').checked);
 }
 function refreshDispatch(){
- const ready=dispatchReady(),current=currentResult();
+ const ready=dispatchReady(),current=currentResult(),review=dispatchBaseReady()&&dispatchWarningPolicy(result.warnings)==='review';
+ $('dispatchReviewPanel').hidden=!review;
+ $('dispatchReview').disabled=!review||!mayEdit();
+ $('dispatchReviewLabel').textContent=lang==='de'?'Ich habe Pausen, sichere Halteorte und tatsächliche Arbeits-/Lenkzeiten geprüft. Keine rechtliche Freigabe durch RoutePilot.':'I have reviewed breaks, safe stopping locations and actual working/driving time. RoutePilot does not certify legal compliance.';
  document.body.dataset.dispatchReady=String(ready);
- $('dispatchStatus').textContent=dispatchWords[lang][computeBusy?'busy':current?(ready?'ready':'unsafe'):dispatchReason];
+ $('dispatchStatus').textContent=dispatchWords[lang][computeBusy?'busy':current?(ready?'ready':review?'review':'unsafe'):dispatchReason];
  $('exportManifests').disabled=!ready;$('printManifests').disabled=!ready;
  $('exportUnassigned').disabled=!current||!(result?.unassigned_orders_count>0);
  $('optimize').disabled=computeBusy||!workspaceReady||workspace.role==='viewer';
 }
 function clearCurrentResult(reason){
- dispatchSnapshot=null;dispatchReason=reason;$('costBaselineConfirm').checked=false;result=null;costResultSnapshot=null;lastBrowserMs=null;lastQueueMs=null;
+ dispatchSnapshot=null;dispatchReason=reason;$('dispatchReview').checked=false;$('costBaselineConfirm').checked=false;result=null;costResultSnapshot=null;lastBrowserMs=null;lastQueueMs=null;
  selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();
  $('manifests').className='manifest-empty';$('manifests').textContent=tr('none');
  $('performanceDetails').textContent='';
@@ -294,7 +308,7 @@ function acceptResult(body,revision,signature){
  if(planRevision!==revision||planSignature()!==signature)return false;
  result=body;dispatchSnapshot=signature;dispatchReason='none';return true;
 }
-function setScenario(data,keepDraft=false){$('costBaselineConfirm').checked=false;planRevision++;dispatchSnapshot=null;dispatchReason='none';lastBrowserMs=null;lastQueueMs=null;$('performanceDetails').textContent='';if(!keepDraft)loadedDraft=null;scenario=data;result=null;costResultSnapshot=null;selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();$('depotLat').value=data.depot.lat;$('depotLon').value=data.depot.lon;$('depotAddress').value=data.depot.address||'';$('arbzg').checked=!!data.solver_config?.enforce_arbzg_breaks;$('earliestDeparture').value=(data.solver_config?.earliest_departure_seconds||0)/60;$('latestDeparture').value=(data.solver_config?.latest_departure_seconds||0)/60;$('budget').value=data.solver_config?.time_limit_seconds||3;$('budgetLabel').textContent=$('budget').value+'s';fleetRender();showOrders();$('manifests').className='manifest-empty';$('manifests').textContent=tr('none');$('exportManifests').disabled=true;$('exportUnassigned').disabled=true;$('printManifests').disabled=true;Object.entries({distanceKpi:'—',distanceSub:'—',roiKpi:'—',fleetKpi:'—',fleetSub:'—',feasibleKpi:'—',warningCount:'—',speedKpi:'—',sourceKpi:'—'}).forEach(([k,v])=>$(k).textContent=v);plot();updateMapEmpty();updateMapFooter();refreshDispatch();renderCost();}
+function setScenario(data,keepDraft=false){$('dispatchReview').checked=false;$('costBaselineConfirm').checked=false;planRevision++;dispatchSnapshot=null;dispatchReason='none';lastBrowserMs=null;lastQueueMs=null;$('performanceDetails').textContent='';if(!keepDraft)loadedDraft=null;scenario=data;result=null;costResultSnapshot=null;selectedRoute=null;visible=new Set();$('warnings').replaceChildren();$('routeToggles').replaceChildren();$('depotLat').value=data.depot.lat;$('depotLon').value=data.depot.lon;$('depotAddress').value=data.depot.address||'';$('arbzg').checked=!!data.solver_config?.enforce_arbzg_breaks;$('earliestDeparture').value=(data.solver_config?.earliest_departure_seconds||0)/60;$('latestDeparture').value=(data.solver_config?.latest_departure_seconds||0)/60;$('budget').value=data.solver_config?.time_limit_seconds||3;$('budgetLabel').textContent=$('budget').value+'s';fleetRender();showOrders();$('manifests').className='manifest-empty';$('manifests').textContent=tr('none');$('exportManifests').disabled=true;$('exportUnassigned').disabled=true;$('printManifests').disabled=true;Object.entries({distanceKpi:'—',distanceSub:'—',roiKpi:'—',fleetKpi:'—',fleetSub:'—',feasibleKpi:'—',warningCount:'—',speedKpi:'—',sourceKpi:'—'}).forEach(([k,v])=>$(k).textContent=v);plot();updateMapEmpty();updateMapFooter();refreshDispatch();renderCost();}
 function fleetRender(){let list=$('vehicleList');list.innerHTML='';(scenario?.vehicles||[]).forEach((v,i)=>{let d=document.createElement('div');d.className='fleet-row';d.innerHTML=`<input aria-label="${tr('vehicleID')}" class="field" value="${esc(v.id)}"><input aria-label="${tr('capacity')}" type="number" min="1" class="field" value="${v.capacity}"><input aria-label="${tr('shiftHours')}" type="number" min="1" max="24" step="0.5" class="field" value="${num(v.max_shift_seconds)/3600||8}"><button class="remove-vehicle" aria-label="${tr('removeVehicle')}">×</button>`;const inputs=d.querySelectorAll('input');inputs[0].oninput=e=>{v.id=e.target.value;invalidatePlan()};inputs[1].oninput=e=>{v.capacity=num(e.target.value);invalidatePlan();showOrders()};inputs[2].oninput=e=>{v.max_shift_seconds=num(e.target.value)*3600;invalidatePlan()};d.querySelector('button').onclick=()=>{if(!mayEdit())return;scenario.vehicles.splice(i,1);invalidatePlan();fleetRender();showOrders()};if(workspace.role==='viewer')d.querySelectorAll('input,button').forEach(el=>el.disabled=true);list.append(d)})}
 $('addVehicle').onclick=()=>{if(!mayEdit())return;if(!scenario)setScenario({depot:{lat:48.1351,lon:11.582,address:''},orders:[],vehicles:[],solver_config:{}});scenario.vehicles.push({id:'VAN-'+(scenario.vehicles.length+1),capacity:100,max_shift_seconds:28800});invalidatePlan();fleetRender();showOrders()};$('budget').oninput=e=>$('budgetLabel').textContent=e.target.value+'s';$('loadDemo').onclick=async()=>{try{let r=await fetch('/api/v1/demo-scenario');if(!r.ok)throw Error(r.status);setScenario(await r.json());updateStatus('ready')}catch(e){updateStatus('error',': '+e.message)}};
 function parseCSV(text){text=text.replace(/^\uFEFF/,'').trim();const lines=text.split(/\r?\n/).filter(Boolean);if(lines.length<2)throw Error(tr('csvEmpty'));const delimiter=(lines[0].match(/;/g)||[]).length>(lines[0].match(/,/g)||[]).length?';':',';function cells(line){let out=[],value='',quoted=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(quoted&&line[i+1]==='"'){value+='"';i++}else quoted=!quoted}else if(c===delimiter&&!quoted){out.push(value.trim());value=''}else value+=c}if(quoted)throw Error(tr('csvQuote'));out.push(value.trim());return out}const headers=cells(lines[0]).map(x=>x.trim().toLowerCase());for(const col of ['id','demand'])if(!headers.includes(col))throw Error(tr('csvColumn')+col);
@@ -920,6 +934,7 @@ $('refreshInsights').onclick=refreshInsights;
 for(const id of ['costRate','costRepeat','costFuel','costFuelPrice','costLabor','costBaselineKm','costBaselineHours','costBaselineConfirm'])$(id).addEventListener('input',renderCost);
 for(const id of ['costBaselineKm','costBaselineHours'])$(id).addEventListener('input',()=>{$('costBaselineConfirm').checked=false;renderCost()});
 for(const id of ['depotLat','depotLon','depotAddress','budget','arbzg','earliestDeparture','latestDeparture','shiftStart'])$(id).addEventListener('input',invalidatePlan);
+$('dispatchReview').onchange=()=>{if(result)showResult();else refreshDispatch()};
 window.addEventListener('beforeprint',refreshDispatch);
 $('manifests').addEventListener('click',e=>{if(e.target.closest('a')&&!dispatchReady())e.preventDefault()});
 for(const id of ['depotLat','depotLon','depotAddress','budget','arbzg','earliestDeparture','latestDeparture','vehicleList'])$(id).addEventListener('change',renderCost);

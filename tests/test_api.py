@@ -581,3 +581,20 @@ def test_geocoding_preserves_priority_for_overflow(client):
     })
     assert response.status_code == 200, response.text
     assert response.json()["orders"][0]["priority"] == 87
+
+
+def test_manual_evaluation_preserves_patched_matrix_warning(client):
+    note = "2 unreachable pair(s) patched from Haversine estimate"
+    req = munich_request(n=2, n_vehicles=1, capacity=100., max_iterations=20)
+    async def provider(coords, base_url):
+        durations, distances = fallback_matrices(coords)
+        return MatrixResult(durations, distances, "osrm", note)
+    app.dependency_overrides[get_matrix_provider] = lambda: provider
+    response = client.post("/api/v1/evaluate-routes", json={
+        "scenario":req,
+        "routes":[{"vehicle_id":req["vehicles"][0]["id"],
+                   "stop_ids":[o["id"] for o in req["orders"]]}],
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["matrix_source"] == "osrm"
+    assert note in response.json()["warnings"]

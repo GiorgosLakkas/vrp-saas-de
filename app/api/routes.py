@@ -244,12 +244,15 @@ def _describe_route(vehicle_id, seq, orders, dm, tm, schedule_inputs, enforce, d
     ), late_total
 
 
+BREAK_REVIEW_ADVISORY = (
+    "Modeled breaks affect ETAs; verify safe stopping locations and service interruptions. "
+    "Driving-time rules, daily/weekly rest and legal compliance are not validated."
+)
+
+
 def _append_break_warnings(routes, warnings):
     if any(route.break_events for route in routes):
-        warnings.append(
-            "Modeled breaks affect ETAs; verify safe stopping locations and service interruptions. "
-            "Driving-time rules, daily/weekly rest and legal compliance are not validated."
-        )
+        warnings.append(BREAK_REVIEW_ADVISORY)
     if any(route.break_events_truncated for route in routes):
         warnings.append("Break event list truncated; full shift and pause totals are retained.")
 
@@ -824,6 +827,8 @@ async def evaluate_routes(
     warnings: list[str] = []
     if matrices.source == "fallback":
         warnings.append("Road distances are offline estimates; OSRM unavailable.")
+    elif matrices.note:
+        warnings.append(matrices.note)
     routes: list[RouteOut] = []
     schedule_inputs = _schedule_inputs(ordered)
     duration_weight = auto_duration_penalty_weight(dm, tm)

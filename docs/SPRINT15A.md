@@ -4,7 +4,8 @@ The manual RoutePilot real Bavaria validation workflow now runs the built-in
 60-stop demo three times with identical inputs (only the solver budget is
 overridden to 30 seconds), before the standalone matrix checks and varying
 25/60/100/250-stop HTTP load. The demo step requires fully feasible,
-unpatched OSRM matrix and geometry, no warnings, timing and successful
+unpatched OSRM matrix and geometry, no blocking warnings (only the exact
+modeled-break review advisory is accepted; see SPRINT15E), timing and successful
 recovery. Failed demo runs are retained and subsequent diagnostics can run
 if the stack started. The overall workflow remains failed if a step fails.
 
