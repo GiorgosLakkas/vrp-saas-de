@@ -29,6 +29,7 @@ TENANT_TABLES = (
     ("access_keys", ACCOUNT_SCOPE),
     ("company_audit", "organization_id=?"),
     ("platform_audit", "organization_id=?"),
+    ("dispatches", "organization_id=?"),
     ("optimization_jobs", "organization_id=?"),
     ("optimization_runs", "organization_id=?"),
     ("planning_scenarios", "organization_id=?"),
@@ -47,6 +48,7 @@ EXPORTS = (
     ("planning_scenarios", "id,name,revision,created_at,updated_at,payload_json", "organization_id=?", "id"),
     ("optimization_runs", "id,created_at,scenario_name,order_count,initial_distance_km,optimized_distance_km,savings_percent,feasible,request_json,response_json", "organization_id=?", "id"),
     ("optimization_jobs", "id,status,created_at,started_at,finished_at,payload_json,result_json,error_json", "organization_id=?", "id"),
+    ("dispatches", "id,source_run_id,scenario_id,scenario_revision,delivery_date,shift_start,status,revision,approved_by,created_at,break_reviewed,snapshot_json,cancelled_at,cancelled_by", "organization_id=?", "id"),
     ("monthly_compute_usage", "period,optimization_attempts,evaluation_attempts", "organization_id=?", "period"),
     ("company_audit", "id,actor_id,target_id,action,created_at", "organization_id=?", "created_at,id"),
 )
@@ -180,6 +182,7 @@ def _cutoff(before):
 RETENTION = (
     ("optimization_runs","created_at",""),
     ("optimization_jobs","finished_at"," AND status IN ('succeeded','failed','cancelled')"),
+    ("dispatches","cancelled_at"," AND status='cancelled'"),
 )
 
 

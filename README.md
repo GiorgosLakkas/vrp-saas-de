@@ -64,6 +64,7 @@ Docker uses a separate database volume unless explicitly configured.
 - [Weekly delivery templates](docs/SPRINT15D.md)
 - [Production readiness evidence and dispatch review](docs/SPRINT15E.md)
 - [Pre-Sprint 16 architecture and readiness audit](docs/PRE_SPRINT16_AUDIT.md)
+- [Sprint 16A: persistent dispatch release API](docs/SPRINT16A.md)
 
 Do not use disposable test TLS certificates, test credentials or the
 development Compose defaults for a public deployment. Never commit real
