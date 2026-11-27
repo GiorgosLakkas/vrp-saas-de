@@ -130,7 +130,7 @@ async def sanitized_validation(request: Request, exc: RequestValidationError):
 @lru_cache(maxsize=1)
 def production_script_policy():
     hashes = []
-    for name in ("index.html", "login.html"):
+    for name in ("index.html", "login.html", "driver.html"):
         source = (STATIC / name).read_text(encoding="utf-8")
         for script in re.findall(r"<script>(.*?)</script>", source, flags=re.S):
             digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
@@ -141,7 +141,7 @@ def production_script_policy():
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path.startswith(("/api/v1/", "/session/")) or request.url.path in ("/", "/login"):
+    if request.url.path.startswith(("/api/v1/", "/session/")) or request.url.path in ("/", "/login", "/driver"):
         response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -220,6 +220,13 @@ def login_page():
     if not auth.enabled():
         return RedirectResponse("/", status_code=303)
     return FileResponse(STATIC / "login.html", media_type="text/html")
+
+
+@app.get("/driver",include_in_schema=False)
+def driver_page():
+    if not auth.enabled():
+        raise HTTPException(404,"Driver sign-in disabled")
+    return FileResponse(STATIC / "driver.html",media_type="text/html")
 
 
 @app.get("/api/v1/insights")

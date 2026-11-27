@@ -125,8 +125,8 @@ class ProductionGuard:
             return
         if not internal_health:
             retry = self.limiter.admit((peer, "all"), 600)
-            if retry is None and path == "/session/login":
-                retry = self.limiter.admit((peer, "login"), 15)
+            if retry is None and path in ("/session/login","/api/v1/driver/session/login"):
+                retry = self.limiter.admit((peer, "driver-login" if path.startswith("/api/") else "login"), 15)
             if retry is not None:
                 await reject("Request limit reached", 429, retry)(scope, receive, send)
                 return

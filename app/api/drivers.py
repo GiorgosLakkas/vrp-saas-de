@@ -1,8 +1,9 @@
 """Company management and separate bearer-only driver route API."""
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.services import drivers
+from app.services import drivers, auth
 from app.services.auth import Principal, principal
 
 management_router=APIRouter(prefix="/api/v1",tags=["driver management"],dependencies=[Depends(principal)])
@@ -66,12 +67,42 @@ def revoke_assignment(dispatch_id:str,assignment_id:str,actor:Principal=Depends(
     return drivers.unassign(actor,dispatch_id,assignment_id)
 
 
+class DriverLogin(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    token:str=Field(min_length=1,max_length=128)
+
+
+@driver_router.post("/session/login")
+def driver_login(body:DriverLogin,request:Request):
+    if not auth.enabled():
+        raise HTTPException(404,"Driver sign-in disabled")
+    auth.require_origin(request)
+    old=request.cookies.get(drivers.SESSION_COOKIE,"")
+    token,max_age=drivers.create_session(body.token,old)
+    # If a different driver was previously signed in, invalidate that session.
+    drivers.end_session(old)
+    response=JSONResponse({"ok":True})
+    response.set_cookie(drivers.SESSION_COOKIE,token,max_age=max_age,httponly=True,
+                        secure=auth.browser_origin().startswith("https://"),samesite="strict",path=drivers.SESSION_PATH)
+    return response
+
+
+@driver_router.post("/session/logout")
+def driver_logout(request:Request):
+    auth.require_origin(request)
+    drivers.end_session(request.cookies.get(drivers.SESSION_COOKIE,""))
+    response=JSONResponse({"ok":True})
+    response.delete_cookie(drivers.SESSION_COOKIE,httponly=True,
+                           secure=auth.browser_origin().startswith("https://"),samesite="strict",path=drivers.SESSION_PATH)
+    return response
+
+
 @driver_router.get("/routes")
 def my_routes(limit:int=Query(default=50,ge=1,le=100),offset:int=Query(default=0,ge=0),
-              digest:str=Depends(drivers.driver_token)):
+              digest=Depends(drivers.driver_token)):
     return drivers.driver_routes(digest,limit,offset)
 
 
 @driver_router.get("/routes/{assignment_id}")
-def my_route(assignment_id:str,digest:str=Depends(drivers.driver_token)):
+def my_route(assignment_id:str,digest=Depends(drivers.driver_token)):
     return drivers.driver_route(digest,assignment_id)
