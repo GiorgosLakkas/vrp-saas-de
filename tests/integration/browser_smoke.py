@@ -167,6 +167,22 @@ def main(base='http://localhost:8000', *, test_tls=False):
         page.locator("#openPlanning").click()
         expect(page.locator("#saveDraftUpdate")).to_be_disabled()
         page.locator("#closePlanning").click()
+        # A CSV replaces orders, not unsaved depot/fleet input changes.
+        page.locator("#depotLat").fill("48.14")
+        page.locator("#csvFile").set_input_files({
+            "name":"new-orders.csv","mimeType":"text/csv",
+            "buffer":b"id,lat,lon,demand\nNEW,48.137,11.584,1\n",
+        })
+        expect(page.locator("#ordersPreview")).to_contain_text("NEW")
+        expect(page.locator("#depotLat")).to_have_value("48.14")
+        expect(page.locator("#exportManifests")).to_be_disabled()
+        # Adding a vehicle after a removal must not create a duplicate default ID.
+        page.locator("#addVehicle").click()
+        page.locator("#addVehicle").click()
+        page.locator("#vehicleList .fleet-row").first.locator("button").click()
+        page.locator("#addVehicle").click()
+        ids=page.locator("#vehicleList .fleet-row input:first-child").evaluate_all("(els) => els.map(e => e.value)")
+        assert len(ids)==len(set(ids))
         page.locator("#signOut").click()
         expect(page).to_have_url(base + "/login")
         assert not any(c["name"] == "routepilot_session" for c in context.cookies())

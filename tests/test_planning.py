@@ -122,3 +122,11 @@ def test_weekly_schedule_generation_and_scope(workspace):
     assert updated["weekly_schedule"] == {"B":[2]}
     cleared = client.post(url+"/weekly-schedule",json={"revision":3,"schedule":{}},headers=ha).json()
     assert cleared["weekly_schedule"] == {} and cleared["revision"] == 4
+
+
+def test_drafts_reject_nonfinite_values(workspace):
+    client, ha, _, _ = workspace
+    payload = draft()
+    payload["scenario"]["vehicles"][0]["capacity"] = "Infinity"
+    assert client.post("/api/v1/scenarios",json=payload,headers=ha).status_code == 422
+    assert client.get("/api/v1/scenarios",headers=ha).json() == []
