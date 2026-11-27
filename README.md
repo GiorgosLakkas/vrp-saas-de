@@ -67,6 +67,7 @@ Docker uses a separate database volume unless explicitly configured.
 - [Sprint 16A: persistent dispatch release API](docs/SPRINT16A.md)
 - [Sprint 16B: driver credentials and route assignment API](docs/SPRINT16B.md)
 - [Sprint 16C: mobile route manifest](docs/SPRINT16C.md)
+- [Sprint 16D: durable delivery execution events](docs/SPRINT16D.md)
 
 Do not use disposable test TLS certificates, test credentials or the
 development Compose defaults for a public deployment. Never commit real
