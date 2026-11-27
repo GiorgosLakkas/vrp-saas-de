@@ -1,11 +1,12 @@
 """Company management and separate bearer-only driver route API."""
 from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.services import drivers, auth
+from app.services import drivers, auth, execution
 from app.services.auth import Principal, principal
 
 management_router=APIRouter(prefix="/api/v1",tags=["driver management"],dependencies=[Depends(principal)])
@@ -108,3 +109,34 @@ def my_routes(limit:int=Query(default=50,ge=1,le=100),offset:int=Query(default=0
 @driver_router.get("/routes/{assignment_id}")
 def my_route(assignment_id:str,digest=Depends(drivers.driver_token)):
     return drivers.driver_route(digest,assignment_id)
+
+
+class DeliveryEvent(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    stop_sequence:int=Field(ge=1,le=250,strict=True)
+    expected_version:int=Field(ge=0,le=2,strict=True)
+    status:Literal["arrived","delivered","failed","skipped"]
+    reason:Literal["customer_closed","customer_unavailable","refused","incorrect_address",
+                   "damaged_goods","access_problem","other"]|None=None
+    request_key:str=Field(min_length=16,max_length=128,pattern=r"^[A-Za-z0-9_-]+$")
+
+    @model_validator(mode="after")
+    def reason_matches_status(self):
+        if (self.status in ("failed","skipped")) != (self.reason is not None):
+            raise ValueError("Reason required only for failed or skipped deliveries")
+        return self
+
+
+@driver_router.get("/routes/{assignment_id}/progress")
+def my_progress(assignment_id:str,digest=Depends(drivers.driver_token)):
+    return execution.driver_progress(digest,assignment_id)
+
+
+@driver_router.post("/routes/{assignment_id}/events",status_code=201)
+def report_delivery(assignment_id:str,body:DeliveryEvent,digest=Depends(drivers.driver_token)):
+    return execution.report(digest,assignment_id,body)
+
+
+@management_router.get("/dispatches/{dispatch_id}/progress")
+def dispatch_progress(dispatch_id:str,actor:Principal=Depends(principal)):
+    return execution.company_progress(actor,dispatch_id)

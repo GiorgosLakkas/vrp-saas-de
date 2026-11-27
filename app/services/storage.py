@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -293,6 +293,32 @@ def _migrate(db):
         db.execute("CREATE INDEX driver_sessions_driver_idx ON driver_sessions(organization_id,driver_id)")
         db.execute("CREATE INDEX driver_sessions_expiry_idx ON driver_sessions(expires_at)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (11,))
+    if 12 not in versions:
+        db.execute("CREATE UNIQUE INDEX assignments_owner_release_identity_idx ON driver_assignments(organization_id,dispatch_id,id)")
+        db.execute("""
+            CREATE TABLE delivery_events (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                dispatch_id TEXT NOT NULL,
+                assignment_id TEXT NOT NULL,
+                vehicle_id TEXT NOT NULL,
+                stop_sequence INTEGER NOT NULL CHECK (stop_sequence>=1),
+                order_id TEXT NOT NULL,
+                version INTEGER NOT NULL CHECK (version BETWEEN 1 AND 2),
+                status TEXT NOT NULL CHECK (status IN ('arrived','delivered','failed','skipped')),
+                reason TEXT CHECK (reason IN ('customer_closed','customer_unavailable','refused','incorrect_address','damaged_goods','access_problem','other')),
+                recorded_at TEXT NOT NULL,
+                request_key TEXT NOT NULL,
+                CHECK ((status IN ('failed','skipped') AND reason IS NOT NULL) OR
+                       (status IN ('arrived','delivered') AND reason IS NULL)),
+                FOREIGN KEY(organization_id,dispatch_id,assignment_id)
+                    REFERENCES driver_assignments(organization_id,dispatch_id,id) ON DELETE CASCADE,
+                UNIQUE(organization_id,assignment_id,request_key),
+                UNIQUE(organization_id,dispatch_id,vehicle_id,stop_sequence,version)
+            )
+        """)
+        db.execute("CREATE INDEX delivery_events_owner_idx ON delivery_events(organization_id,dispatch_id,vehicle_id,stop_sequence,version)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (12,))
     db.raw.commit()
 
 

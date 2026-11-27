@@ -733,3 +733,51 @@ def test_driver_sessions_cross_backend(backend,tmp_path):
     assert privacy.inspect(owner)["row_counts"]["driver_sessions"]==0
     platform_admin.set_active(owner,False,operator_label="test")
     assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["drivers"]==1
+
+
+def test_execution_cross_backend(backend,tmp_path):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from fastapi import HTTPException
+    from app.api.dispatch import DispatchRelease
+    from app.api.drivers import DeliveryEvent
+    from app.services import auth,dispatch,drivers,execution,data_lifecycle as privacy,platform_admin
+    from test_dispatch import seed
+    owner=auth.create_organization("Execution company")
+    admin=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(admin,"Driver")
+    digest=auth.digest(drivers.issue_credential(admin,driver["id"],7)["token"])
+    command,_,_=seed(owner)
+    release=dispatch.release(admin,DispatchRelease.model_validate(command))
+    assignment=drivers.assign(admin,release["id"],"V1",driver["id"],1)
+    arrived=DeliveryEvent(stop_sequence=1,expected_version=0,status="arrived",request_key="concurrent-event-001")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        events=list(pool.map(lambda _:execution.report(digest,assignment["id"],arrived),range(4)))
+    assert len({e["id"] for e in events})==1
+    def finish(i):
+        body=DeliveryEvent(stop_sequence=1,expected_version=1,status="delivered" if i==0 else "skipped",
+                           reason=None if i==0 else "other",request_key="concurrent-event-00"+str(i+2))
+        try:
+            return execution.report(digest,assignment["id"],body)["status"]
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return "conflict"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes=list(pool.map(finish,range(2)))
+    assert outcomes.count("conflict")==1
+    progress=execution.company_progress(admin,release["id"])
+    assert len(progress["events"])==2 and progress["all_resolved"]
+    assert execution.driver_progress(digest,assignment["id"])["stops"][0]["version"]==2
+    path=tmp_path/"execution-export.json"
+    privacy.export_company(owner,path)
+    data=json.loads(path.read_text())
+    assert len(data["delivery_events"])==2
+    assert all("request_key" not in row for row in data["delivery_events"])
+    assert privacy.inspect(owner)["row_counts"]["delivery_events"]==2
+    dispatch.cancel(admin,release["id"],1)
+    with storage.connect() as conn:
+        conn.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    assert privacy.inspect(owner)["row_counts"]["delivery_events"]==0
+    platform_admin.set_active(owner,False,operator_label="test")
+    assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["drivers"]==1
