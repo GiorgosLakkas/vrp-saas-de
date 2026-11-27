@@ -1,4 +1,6 @@
 """Company management and separate bearer-only driver route API."""
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query, Request, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -99,8 +101,8 @@ def driver_logout(request:Request):
 
 @driver_router.get("/routes")
 def my_routes(limit:int=Query(default=50,ge=1,le=100),offset:int=Query(default=0,ge=0),
-              digest=Depends(drivers.driver_token)):
-    return drivers.driver_routes(digest,limit,offset)
+              delivery_date:date|None=None,digest=Depends(drivers.driver_token)):
+    return drivers.driver_routes(digest,limit,offset,delivery_date)
 
 
 @driver_router.get("/routes/{assignment_id}")
