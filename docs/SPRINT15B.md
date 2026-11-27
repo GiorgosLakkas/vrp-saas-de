@@ -12,8 +12,9 @@ cancellation and lost polling. Transient polling failures retry the same job
 (up to three consecutive failures), never submit another computation.
 
 Driver CSV, print/PDF and navigation require a current, completely served,
-feasible result, OSRM matrix and geometry, no warnings and valid display
-start time. Partial/fallback plans remain inspectable; current unassigned
+feasible result, OSRM matrix and geometry, valid display start time and
+no blocking warnings. Sprint 15E permits only the exact modeled-break
+advisory after explicit review; all other warnings still block. Partial/fallback plans remain inspectable; current unassigned
 orders can be exported separately. Manual edits of current partial plans
 remain possible. Historical results are review-only: recalculate before
 dispatch. Direct print CSS hides blocked manifests; handlers recheck readiness.

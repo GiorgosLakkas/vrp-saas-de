@@ -34,8 +34,15 @@ def test_result_contract_and_reporting(load):
           "geometry_source":"osrm","warnings":[]}
     result=load.inspect_result(request,body)
     assert result["road_only"] and result["fully_feasible"]
-    body["warnings"]=["patched pairs"]
+    body["warnings"]=[load.BREAK_REVIEW_ADVISORY]
+    advisory=load.inspect_result(request,body)
+    assert not advisory["road_only"] and advisory["road_with_break_review"]
+    route["break_events_truncated"]=True
+    assert not load.inspect_result(request,body)["road_with_break_review"]
+    route["break_events_truncated"]=False
+    body["warnings"]=["patched pairs",load.BREAK_REVIEW_ADVISORY]
     assert not load.inspect_result(request,body)["road_only"]
+    assert not load.inspect_result(request,body)["road_with_break_review"]
     route["stop_ids"]=[orders[0]["id"]]*2
     with pytest.raises(ValueError):
         load.inspect_result(request,body)

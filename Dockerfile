@@ -2,7 +2,7 @@ FROM node:22-slim AS frontend
 WORKDIR /build
 COPY scripts/build_frontend.sh scripts/
 COPY app/static/index.html app/static/index.html
-RUN bash scripts/build_frontend.sh
+RUN ROUTEPILOT_FRONTEND_EVIDENCE_DIR=/build/frontend-evidence bash scripts/build_frontend.sh
 
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 NUMBA_CACHE_DIR=/tmp/numba
@@ -12,6 +12,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app/ ./app/
 COPY --from=frontend /build/app/static/vendor/ ./app/static/vendor/
+COPY --from=frontend /build/frontend-evidence/ ./dependency-evidence/frontend/
 RUN mkdir -p /opt/routepilot/data /tmp/numba && chown -R routepilot:routepilot /opt/routepilot/data /tmp/numba
 USER routepilot
 EXPOSE 8000

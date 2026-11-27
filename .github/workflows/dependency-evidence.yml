@@ -1,0 +1,64 @@
+name: RoutePilot dependency evidence
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require main
+        run: test "$GITHUB_REF" = refs/heads/main
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build disposable API image and collect dependency inventory
+        id: build
+        run: |
+          mkdir -p reports/sprint15e/frontend
+          printf '%s\n' "$GITHUB_SHA" > reports/sprint15e/revision.txt
+          docker build --pull -t routepilot-audit:local .
+          docker image inspect routepilot-audit:local --format '{{json .Id}} {{.Architecture}} {{.Size}}' > reports/sprint15e/api-image.txt
+          docker run --rm --entrypoint python routepilot-audit:local -m pip freeze --all > reports/sprint15e/python-resolved.txt
+          container=$(docker create routepilot-audit:local)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          docker cp "$container:/opt/routepilot/dependency-evidence/frontend/." reports/sprint15e/frontend/
+          docker run --rm --entrypoint python routepilot-audit:local -m pip inspect > reports/sprint15e/python-inspect.json
+      - name: Verify installed Python dependency consistency
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: docker run --rm --entrypoint python routepilot-audit:local -m pip check
+      - name: Audit exact installed Python versions
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python -m venv /tmp/routepilot-audit
+          /tmp/routepilot-audit/bin/pip install pip-audit
+          /tmp/routepilot-audit/bin/pip-audit --version > reports/sprint15e/pip-audit-version.txt
+          /tmp/routepilot-audit/bin/pip-audit --no-deps --disable-pip -r reports/sprint15e/python-resolved.txt --format json --output reports/sprint15e/python-audit.json
+      - name: Audit frontend build lock
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          npm --version > reports/sprint15e/npm-version.txt
+          cd reports/sprint15e/frontend
+          npm audit --package-lock-only --json > ../npm-audit.json
+      - name: Record OSRM image provenance
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          docker pull ghcr.io/project-osrm/osrm-backend:latest
+          docker image inspect ghcr.io/project-osrm/osrm-backend:latest --format '{{json .RepoDigests}}' > reports/sprint15e/osrm-image.json
+      - name: Publish audit evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-evidence
+          path: reports/sprint15e/
+          if-no-files-found: warn
+          retention-days: 30

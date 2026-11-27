@@ -98,6 +98,9 @@ def queue_metrics(snapshot):
             "job_wall_ms": (finished-started).total_seconds()*1000}
 
 
+BREAK_REVIEW_ADVISORY = "Modeled breaks affect ETAs; verify safe stopping locations and service interruptions. Driving-time rules, daily/weekly rest and legal compliance are not validated."
+
+
 def inspect_result(request, body):
     orders = {o["id"]:o["demand"] for o in request["orders"]}
     capacities = {v["id"]:v["capacity"] for v in request["vehicles"]}
@@ -148,7 +151,10 @@ def inspect_result(request, body):
             "fully_feasible":body["feasible"],"served":len(assigned),
             "matrix":body["matrix_source"],"geometry":body["geometry_source"],
             "warning_count":len(body["warnings"]),"solver_ms":runtime,
-            "road_only":body["matrix_source"]=="osrm" and body["geometry_source"]=="osrm" and not body["warnings"]}
+            "road_only":body["matrix_source"]=="osrm" and body["geometry_source"]=="osrm" and not body["warnings"],
+            "road_with_break_review":body["matrix_source"]=="osrm" and body["geometry_source"]=="osrm"
+                and body["warnings"]==[BREAK_REVIEW_ADVISORY] and not any(
+                    route.get("break_events_truncated") for route in body["routes"])}
 
 
 def percentile(values,p):
@@ -161,6 +167,7 @@ def summarize(records, elapsed):
     return {"attempts":len(records),"valid":len(good),
             "fully_feasible":sum(r["fully_feasible"] for r in good),
             "road_only":sum(r["road_only"] for r in good),
+            "road_with_break_review":sum(r.get("road_with_break_review",False) for r in good),
             "outcomes":dict(Counter(r["outcome"] for r in records)),
             "http_statuses":dict(Counter(str(r["status"]) for r in records)),
             "elapsed_seconds":elapsed,"valid_per_second":len(good)/elapsed,
@@ -344,7 +351,8 @@ def main():
     if args.demo_repeat and any(r.get("performance") is None or "queue_ms" not in r
                                 for r in report["requests"]):
         return 1
-    if args.strict and (any(s["valid"]!=s["attempts"] or s["road_only"]!=s["attempts"]
+    if args.strict and (any(s["valid"]!=s["attempts"] or
+                           s["road_only"]+(s["road_with_break_review"] if args.demo_repeat else 0)!=s["attempts"]
                            or s["fully_feasible"]!=s["attempts"] for s in report["summary"])
                        or report["recovery"]["outcome"]!="valid" or not report["recovery"]["road_only"]
                        or not report["recovery"]["fully_feasible"] or report["readiness_after"]!=200):
