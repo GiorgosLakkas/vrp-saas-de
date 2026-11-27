@@ -37,7 +37,7 @@ from typing import Awaitable, Callable, Literal, Optional
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_geometry_ex
 from app.services.geocoding import geocode_address, GeocodingError
@@ -65,24 +65,36 @@ UNASSIGNED = "UNASSIGNED"
 MatrixProvider = Callable[[list[tuple[float, float]], str], Awaitable[MatrixResult]]
 
 
+def _validate_matrices(distance, duration, size):
+    if distance.shape != (size, size) or duration.shape != (size, size):
+        raise HTTPException(502, "matrix provider returned wrong-sized matrices")
+    if not (np.all(np.isfinite(distance)) and np.all(np.isfinite(duration))):
+        raise HTTPException(502, "matrix provider returned nonfinite entries")
+    if np.any(distance < 0) or np.any(duration < 0):
+        raise HTTPException(502, "matrix provider returned negative entries")
+
+
 # --------------------------------------------------------------------------
 # Schemas
 # --------------------------------------------------------------------------
 
 
 class Depot(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     lat: float = Field(ge=-90.0, le=90.0)
     lon: float = Field(ge=-180.0, le=180.0)
     address: Optional[str] = None
 
 
 class Vehicle(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1)
     capacity: float = Field(gt=0.0)
     max_shift_seconds: Optional[float] = Field(default=None, gt=0.0)
 
 
 class Order(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1)
     lat: float = Field(ge=-90.0, le=90.0)
     lon: float = Field(ge=-180.0, le=180.0)
@@ -104,6 +116,7 @@ class Order(BaseModel):
 
 
 class SolverConfigIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     max_iterations: int = Field(default=1500, ge=1, le=1_000_000)
     time_limit_seconds: float = Field(default=5.0, gt=0.0, le=60.0)
     """Soft matrix/solve budget; isolated mode enforces remaining active worker time.
@@ -359,8 +372,7 @@ async def _optimize(
     matrices = await matrix_provider(coordinates, osrm_base_url)
     matrix_ms = (time.perf_counter() - t_request) * 1000
     duration, distance = matrices.duration_matrix, matrices.distance_matrix
-    if duration.shape != (n + 1, n + 1) or distance.shape != (n + 1, n + 1):
-        raise HTTPException(status_code=502, detail="matrix provider returned wrong-sized matrices")
+    _validate_matrices(distance, duration, n + 1)
     if matrices.source == "fallback":
         warnings.append(
             f"Road distances are estimates (Haversine x 1.35 at 35 km/h): {matrices.note}"
@@ -705,6 +717,7 @@ def demo_scenario() -> OptimizationRequest:
 # --------------------------------------------------------------------------
 
 class GeocodeOrderIn(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1)
     lat: Optional[float] = Field(default=None, ge=-90, le=90)
     lon: Optional[float] = Field(default=None, ge=-180, le=180)
@@ -820,10 +833,7 @@ async def evaluate_routes(
     matrices = await matrix_provider(coords, osrm_base_url)
     dm, tm = matrices.distance_matrix, matrices.duration_matrix
     n = len(ordered) + 1
-    if dm.shape != (n, n) or tm.shape != (n, n):
-        raise HTTPException(502, "matrix provider returned wrong-sized matrices")
-    if not (np.all(np.isfinite(dm)) and np.all(np.isfinite(tm))):
-        raise HTTPException(502, "matrix provider returned nonfinite entries")
+    _validate_matrices(dm, tm, n)
     warnings: list[str] = []
     if matrices.source == "fallback":
         warnings.append("Road distances are offline estimates; OSRM unavailable.")

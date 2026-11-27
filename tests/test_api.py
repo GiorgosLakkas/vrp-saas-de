@@ -598,3 +598,37 @@ def test_manual_evaluation_preserves_patched_matrix_warning(client):
     assert response.status_code == 200, response.text
     assert response.json()["matrix_source"] == "osrm"
     assert note in response.json()["warnings"]
+
+
+@pytest.mark.parametrize("field,value",[
+    ("capacity","Infinity"),("max_shift_seconds","Infinity"),
+    ("demand","Infinity"),("service_seconds","Infinity"),
+    ("earliest_seconds","Infinity"),("latest_seconds","Infinity"),
+])
+def test_nonfinite_request_values_rejected(client,field,value):
+    req = munich_request(n=2,n_vehicles=1,capacity=100.)
+    target = req["vehicles"][0] if field in ("capacity","max_shift_seconds") else req["orders"][0]
+    target[field] = value
+    assert client.post(URL,json=req).status_code == 422
+
+
+def test_raw_nonfinite_json_returns_validation_error(client):
+    import json
+    req = munich_request(n=2,n_vehicles=1,capacity=100.)
+    req["orders"][0]["service_seconds"] = float("inf")
+    response = client.post(URL,content=json.dumps(req),headers={"Content-Type":"application/json"})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -1.0])
+@pytest.mark.parametrize("matrix", ["distance","duration"])
+def test_invalid_provider_matrices_rejected_for_both_compute_paths(client,value,matrix):
+    async def provider(coords, base_url):
+        duration, distance = fallback_matrices(coords)
+        (distance if matrix=="distance" else duration)[0,1] = value
+        return MatrixResult(duration,distance,"osrm")
+    app.dependency_overrides[get_matrix_provider] = lambda: provider
+    req = munich_request(n=2,n_vehicles=1,capacity=100.)
+    assert client.post(URL,json=req).status_code == 502
+    proposed = [{"vehicle_id":req["vehicles"][0]["id"],"stop_ids":[o["id"] for o in req["orders"]]}]
+    assert client.post("/api/v1/evaluate-routes",json={"scenario":req,"routes":proposed}).status_code == 502

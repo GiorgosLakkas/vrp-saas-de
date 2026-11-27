@@ -118,7 +118,11 @@ async def sanitized_validation(request: Request, exc: RequestValidationError):
     # Pydantic's default response may echo the input credential or customer data.
     if security.production() or request.url.path == "/session/login":
         return JSONResponse({"detail": "Invalid request"}, status_code=422)
-    return await request_validation_exception_handler(request, exc)
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except ValueError:
+        # JSON cannot echo a raw NaN/Infinity supplied by a nonstandard client.
+        return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
 
 @lru_cache(maxsize=1)
