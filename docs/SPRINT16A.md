@@ -48,6 +48,26 @@ released explicitly; review road freshness. Manual evaluation results are
 not eligible until persisted with provenance. No approval of individual
 drivers or durable dispatch progress yet.
 
+## Dispatcher interface
+
+Open Dispatches / Disposition in an authenticated workspace. Save the daily
+plan before optimization, then explicitly choose its revision and a stored
+calculation. Validate and review calls POST /api/v1/dispatches/preview
+with scenario_id, scenario_revision and source_run_id; it is read-only and
+returns the exact eligible server snapshot plus whether break review is
+required. No client-side matching or latest-run inference. Preview is not
+authorization: release repeats the checks in a write transaction. Choose
+delivery date and planning start, confirm snapshot approval and break review
+if required, then release. List pages, inspect snapshots and explicitly
+cancel by revision. No release from unsaved current results or local mode.
+Viewer sees list and details only. The page retains the same key for
+immediate same-command retries; reload or changing commands loses that
+in-memory retry key, so inspect existing releases before retrying. One active
+date prevents simultaneous duplicates. No driver notification or auto export.
+Route details show minutes from planning start, not timezone-resolved ETAs.
+The fixture browser smoke saves the budget change before computation and
+exercises actual release and cancellation in both HTTP and HTTPS stacks.
+
 ## Data lifecycle
 
 Existing tenant inventory/export/erasure and database backup include
@@ -62,7 +82,6 @@ Use disposable DB in tests and verified backup before real upgrade.
 API tests cover tenant/role boundaries, immutable snapshots, exact matching,
 warning gating, idempotent replay and cancellation. Cross-backend tests
 cover concurrent replay, history pruning, export and retention. CI required.
-Next add bilingual dispatcher release/review UI (16A continuation), then
-route-scoped driver authentication (16B), mobile manifests (16C), execution
+Next add route-scoped driver authentication and assignments (16B), mobile manifests (16C), execution
 events (16D) and full acceptance (16E). No new paid service/dependency.
 Optimization POST idempotency remains a separate unresolved issue.

@@ -109,3 +109,21 @@ def test_break_review_and_plan_mismatch(workspace):
     result=client.post(base,json={**command,"scenario_revision":3,"break_reviewed":True},headers=ha)
     assert result.status_code==201,result.text
     assert result.json()["break_reviewed"] is True
+
+
+def test_dispatch_preview_is_read_only_and_revalidates(workspace):
+    client,ha,hv,hb=workspace
+    actor=auth.authenticate(ha["Authorization"].split()[1])
+    command,payload,response=seed(actor.organization_id,warning=True)
+    source={key:command[key] for key in ("scenario_id","scenario_revision","source_run_id")}
+    base="/api/v1/dispatches"
+    assert client.post(base+"/preview",json=source,headers=hv).status_code==403
+    assert client.post(base+"/preview",json=source,headers=hb).status_code==404
+    result=client.post(base+"/preview",json=source,headers=ha)
+    assert result.status_code==200,result.text
+    assert result.json()["break_review_required"] is True
+    assert result.json()["snapshot"]["response"]==response
+    assert client.get(base,headers=ha).json()==[]
+    planning.update_scenario(actor.organization_id,command["scenario_id"],1,"Daily",payload)
+    assert client.post(base+"/preview",json=source,headers=ha).status_code==409
+    assert client.post(base,json={**command,"break_reviewed":True},headers=ha).status_code==409

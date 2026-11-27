@@ -69,7 +69,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
       <div class="brand-mark" aria-hidden="true">RP</div>
       <div><div class="brand-name">RoutePilot <small>/ DE</small></div><div class="brand-sub" data-i18n="tagline">Intelligente Tourenplanung für kleine Flotten</div></div>
     </div>
-    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openHelp" class="btn btn-secondary">Hilfe</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
+    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openHelp" class="btn btn-secondary">Hilfe</button><button type="button" id="openDispatches" class="btn btn-secondary" hidden>Disposition</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
       <div class="lang-switch" role="group" data-i18n-aria="language" aria-label="Sprache">
         <button id="langDe" type="button" class="lang-option" data-lang="de" aria-pressed="true" aria-label="Deutsch">DE</button>
         <button id="langEn" type="button" class="lang-option" data-lang="en" aria-pressed="false" aria-label="English">EN</button>
@@ -209,6 +209,25 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="section-divider"></div><h3 id="auditHeading">Aktivitätsprotokoll</h3><div id="auditList" class="history-list"></div>
 </dialog>
 <dialog id="jobsDialog" class="rp-dialog" aria-labelledby="jobsHeading"><div class="dialog-head"><h2 id="jobsHeading">Berechnungen</h2><button id="closeJobs" type="button" class="dialog-close" aria-label="Close">×</button></div><p id="jobsNote" class="section-note"></p><button id="refreshJobs" class="btn btn-secondary" type="button">Aktualisieren</button><p id="jobsStatus" role="status" class="run-status"></p><div id="recentJobs" class="history-list"></div></dialog>
+<dialog id="dispatchDialog" class="rp-dialog" aria-labelledby="dispatchHeading">
+<div class="dialog-head"><h2 id="dispatchHeading"></h2><button id="closeDispatches" class="dialog-close" type="button">×</button></div>
+<p id="dispatchIntro" class="section-note"></p><button id="dispatchRefresh" class="btn btn-secondary" type="button"></button>
+<p id="releaseStatus" role="status" class="run-status" aria-live="polite"></p>
+<section id="releaseForm" hidden>
+<h3 id="releaseHeading"></h3><p id="releaseNote" class="section-note"></p>
+<label class="form-label" for="releasePlan" id="releasePlanLabel"></label><select id="releasePlan" class="field"></select>
+<label class="form-label" for="releaseRun" id="releaseRunLabel"></label><select id="releaseRun" class="field"></select>
+<button id="releasePreview" class="btn btn-secondary" type="button"></button>
+<section id="releaseReview" hidden><div id="releasePreviewDetails"></div>
+<div class="input-grid"><label><span class="form-label" id="releaseDateLabel"></span><input id="releaseDate" type="date" class="field"></label><label><span class="form-label" id="releaseShiftLabel"></span><input id="releaseShift" type="time" class="field"></label></div>
+<label class="check-row" id="releaseBreakPanel" hidden><input id="releaseBreak" type="checkbox"><span id="releaseBreakLabel"></span></label>
+<label class="check-row"><input id="releaseConfirm" type="checkbox"><span id="releaseConfirmLabel"></span></label>
+<button id="releaseSubmit" class="btn btn-primary" type="button"></button></section>
+</section>
+<div class="section-divider"></div><h3 id="releasedHeading"></h3><div id="releasedList" class="history-list"></div>
+<div class="profile-actions"><button id="releasePrev" class="btn btn-secondary" type="button"></button><button id="releaseNext" class="btn btn-secondary" type="button"></button></div>
+<section id="releasedDetail" hidden><div class="section-divider"></div><div id="releasedDetails"></div><button id="cancelRelease" class="btn btn-secondary" type="button"></button></section>
+</dialog>
 <dialog id="historyDialog" class="rp-dialog" aria-labelledby="historyHeading"><div class="dialog-head"><h2 id="historyHeading" data-i18n="recentPlans">Verlauf / Letzte Pläne</h2><button id="closeHistory" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><label id="historySearchLabel" class="form-label" for="historySearch">Suchen</label><input id="historySearch" class="field"><div id="recentRunsList" class="history-list"></div></dialog>
 <dialog id="infoDialog" class="rp-dialog" aria-labelledby="infoHeading"><div class="dialog-head"><h2 id="infoHeading"></h2><button id="closeInfo" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><div id="infoBody" class="legal-body"></div></dialog>
 <script>
@@ -217,7 +236,7 @@ function storedLanguage(){try{return localStorage.getItem('routepilot_language')
 let lang=storedLanguage(),scenario=null,result=null,map=null,markers=[],visible=new Set(),renderSeq=0,statusKey='',statusSuffix='',selectedRoute=null,orderQuery='',statusArgs=[];let profilesCache=[],historyCache=[],activeInfo=null,healthState=null;const colors=['#4f46e5','#f97316','#059669','#dc2626','#0891b2','#a855f7','#ca8a04','#e11d48'];const $=id=>document.getElementById(id);const tr=k=>dict[lang][k]||k;const num=x=>Number(x||0);const fmt=x=>num(x).toLocaleString(lang==='de'?'de-DE':'en-US',{maximumFractionDigits:1});const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function updateStatus(key,suffix='',args=[]){statusKey=key;statusSuffix=suffix;statusArgs=args;$('status').textContent=key==='customerError'?supportWords[lang].errors[lastFailure]||supportWords[lang].errors.unknown:key?tr(key)+(args.length?' '+args.join(' '):suffix):''}
 function translate(){
- renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();renderHelp();
+ renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();renderHelp();renderReleases();
  document.documentElement.lang=lang;document.title=lang==='de'?'RoutePilot · Tourenplanung':'RoutePilot · Route Planning';
  document.querySelectorAll('[data-i18n]').forEach(el=>{if(el.id==='manifests'&&result)return;el.textContent=tr(el.dataset.i18n)});
  document.querySelectorAll('[data-i18n-title]').forEach(el=>el.title=tr(el.dataset.i18nTitle));
@@ -543,6 +562,7 @@ const browserWords={
 function browserWord(key){return browserWords[lang][key]||key}
 function renderWorkspace(){
  $('openJobs').hidden=!workspace.async_jobs;
+ $('openDispatches').hidden=!workspace.authenticated;
  $('openOrders').disabled=workspace.role==='viewer';
  renderGuide();
  $('openCompany').hidden=!(workspace.authenticated&&workspace.role==='admin');
@@ -1028,6 +1048,132 @@ $('closeHelp').onclick=()=>$('helpDialog').close();
 $('helpTemplate').onclick=()=>$('downloadTemplate').click();
 $('helpUsage').onclick=()=>{$('helpDialog').close();showInsights()};$('footerUsage').onclick=showInsights;
 $('copySupport').onclick=async()=>{const report=$('supportReport');try{await navigator.clipboard.writeText(report.value);$('supportStatus').textContent=supportWords[lang].copied}catch(_){report.focus();report.select();$('supportStatus').textContent=supportWords[lang].select}};
+
+// Dispatch releases intentionally select persisted sources, never infer the latest job.
+const releaseWords={
+ en:{title:'Dispatches',close:'Close',intro:'Review and manage immutable daily dispatch releases. This does not send routes to drivers yet.',refresh:'Refresh',new:'Release a delivery plan',note:'Save the daily plan before optimizing. Select the exact saved plan and stored calculation, then review the snapshot. Unsaved changes are not included. Review road freshness and actual operating conditions.',plan:'Saved plan and revision',run:'Stored optimization',choose:'Select…',preview:'Validate and review',date:'Delivery date',shift:'Planning start',breaks:'I reviewed modeled breaks, safe stopping locations and actual working/driving time. No legal certification.',confirm:'I approve this exact saved snapshot for the selected date and planning start.',release:'Release dispatch',list:'Released dispatches',released:'Released',cancelled:'Cancelled',cancel:'Cancel dispatch',cancelConfirm:'Cancel this release? The original snapshot is retained. Previously shared files cannot be recalled.',empty:'No dispatches on this page.',previous:'Previous',next:'Next',view:'View snapshot',stops:'Stops',distance:'Distance',runAt:'Calculated',source:'Source run',success:'Release recorded.',cancelSuccess:'Release cancelled.',loading:'Loading…',error:'Request failed. Refresh sources and check existing dispatches before retrying.',conflict:'Validation conflict: plan revision, result eligibility or active delivery date. Refresh and review again.',unknown:'Release outcome not confirmed. Retry the same request or refresh the dispatch list before changing inputs.',reviewed:'Break review recorded',offset:'Minutes from planning start',departure:'Depot departure',return:'Depot return'},
+ de:{title:'Disposition',close:'Schließen',intro:'Unveränderliche Tagesfreigaben prüfen und verwalten. Noch keine Übermittlung an Fahrer.',refresh:'Aktualisieren',new:'Tagesplanung freigeben',note:'Tagesplanung vor der Berechnung speichern. Gespeicherte Planung und Berechnung auswählen, dann den Stand prüfen. Ungespeicherte Änderungen sind nicht enthalten. Aktualität der Straßendaten und tatsächliche Bedingungen prüfen.',plan:'Gespeicherte Planung und Version',run:'Gespeicherte Berechnung',choose:'Auswählen…',preview:'Validieren und prüfen',date:'Liefertag',shift:'Planungsbeginn',breaks:'Ich habe modellierte Pausen, sichere Halteorte und tatsächliche Arbeits-/Lenkzeiten geprüft. Keine rechtliche Freigabe.',confirm:'Ich bestätige diesen gespeicherten Stand für den gewählten Tag und Planungsbeginn.',release:'Disposition freigeben',list:'Freigaben',released:'Freigegeben',cancelled:'Storniert',cancel:'Freigabe stornieren',cancelConfirm:'Freigabe stornieren? Der ursprüngliche Stand bleibt erhalten. Bereits geteilte Dateien können nicht zurückgerufen werden.',empty:'Keine Freigaben auf dieser Seite.',previous:'Zurück',next:'Weiter',view:'Stand ansehen',stops:'Stopps',distance:'Strecke',runAt:'Berechnet',source:'Berechnung',success:'Freigabe gespeichert.',cancelSuccess:'Freigabe storniert.',loading:'Laden…',error:'Anfrage fehlgeschlagen. Quellen aktualisieren und Freigaben vor erneutem Versuch prüfen.',conflict:'Validierungskonflikt: Planversion, Berechnung oder aktive Tagesfreigabe. Aktualisieren und erneut prüfen.',unknown:'Freigabe nicht bestätigt. Gleiche Anfrage wiederholen oder Freigabeliste vor Änderungen prüfen.',reviewed:'Pausenprüfung gespeichert',offset:'Minuten ab Planungsbeginn',departure:'Abfahrt Depot',return:'Rückkehr Depot'}
+};
+let releasePlans=[],releaseRuns=[],releaseItems=[],releaseOffset=0,releaseBusy=false,releasePreviewData=null,releaseDetail=null,releaseStatusKey='',releaseAttempt=null;
+const RELEASE_PAGE=25;
+function rw(key){return releaseWords[lang][key]}
+function releaseWriter(){return workspaceReady&&workspace.authenticated&&mayEdit()}
+function releaseMessage(key){releaseStatusKey=key;$('releaseStatus').textContent=key?rw(key):''}
+function releaseButton(label,action,disabled=false){const el=companyText('button',rw(label));el.type='button';el.className='btn btn-secondary';el.disabled=disabled;el.onclick=action;return el}
+function releaseSelect(el,items,label){
+ const value=el.value;el.replaceChildren();const placeholder=companyText('option',rw('choose'));placeholder.value='';el.append(placeholder);
+ for(const item of items){const option=companyText('option',label(item));option.value=String(item.id);el.append(option)}
+ if(items.some(x=>String(x.id)===value))el.value=value;
+}
+function releaseSource(){
+ const plan=releasePlans.find(x=>x.id===$('releasePlan').value);
+ const run=releaseRuns.find(x=>String(x.id)===$('releaseRun').value);
+ return plan&&run?{scenario_id:plan.id,scenario_revision:plan.revision,source_run_id:run.id}:null;
+}
+function invalidateReleasePreview(){
+ releasePreviewData=null;$('releaseBreak').checked=false;$('releaseConfirm').checked=false;renderReleases();
+}
+function renderReleaseSnapshot(target,snapshot){
+ target.replaceChildren();if(!snapshot)return;
+ const response=snapshot.response;
+ target.append(companyText('p',(snapshot.request.scenario_name||'—')+' · '+rw('stops')+': '+response.served_orders_count+' · '+rw('distance')+': '+fmt(response.served_distance_km)+' km'));
+ target.append(companyText('p',rw('runAt')+': '+new Date(snapshot.source_run_created_at).toLocaleString(lang==='de'?'de-DE':'en-GB')+' · OSRM'));
+ for(const route of response.routes){
+  const details=document.createElement('details'),summary=companyText('summary',route.vehicle_id+' · '+route.stop_ids.length+' '+rw('stops')+' · '+fmt(route.total_distance_km)+' km');details.append(summary);
+  details.append(companyText('p',rw('offset')+' · '+rw('departure')+': '+fmt(route.depot_departure_seconds/60)+' · '+rw('return')+': '+fmt(route.depot_return_seconds/60)));
+  const stops=document.createElement('ol');for(const stop of route.stops_detail)stops.append(companyText('li',stop.id+' · '+fmt(stop.arrival_seconds/60)+' min · '+fmt(stop.demand)));details.append(stops);
+  for(const pause of route.break_events)details.append(companyText('p',(lang==='de'?'Pause':'Break')+': '+fmt(pause.start_seconds/60)+'–'+fmt(pause.end_seconds/60)+' min'));
+  target.append(details);
+ }
+}
+function renderReleases(){
+ const labels={openDispatches:'title',dispatchHeading:'title',dispatchIntro:'intro',dispatchRefresh:'refresh',releaseHeading:'new',releaseNote:'note',releasePlanLabel:'plan',releaseRunLabel:'run',releasePreview:'preview',releaseDateLabel:'date',releaseShiftLabel:'shift',releaseBreakLabel:'breaks',releaseConfirmLabel:'confirm',releaseSubmit:'release',releasedHeading:'list',releasePrev:'previous',releaseNext:'next',cancelRelease:'cancel'};
+ for(const [id,key] of Object.entries(labels))$(id).textContent=rw(key);
+ $('closeDispatches').setAttribute('aria-label',rw('close'));$('releaseStatus').textContent=releaseStatusKey?rw(releaseStatusKey):'';
+ $('releaseForm').hidden=!releaseWriter();$('releaseReview').hidden=!releasePreviewData;
+ $('releaseBreakPanel').hidden=!releasePreviewData?.break_review_required;
+ $('releasePreview').disabled=releaseBusy||!releaseWriter()||!releaseSource();
+ $('releaseSubmit').disabled=releaseBusy||!releaseWriter()||!releasePreviewData||!$('releaseDate').value||!$('releaseShift').value||!$('releaseConfirm').checked||(releasePreviewData.break_review_required&&!$('releaseBreak').checked);
+ for(const id of ['releasePlan','releaseRun','releaseDate','releaseShift','releaseBreak','releaseConfirm','closeDispatches','dispatchRefresh'])$(id).disabled=releaseBusy;
+ $('releasePrev').disabled=releaseBusy||releaseOffset===0;$('releaseNext').disabled=releaseBusy||releaseItems.length<RELEASE_PAGE;
+ const list=$('releasedList');list.replaceChildren();
+ for(const item of releaseItems){
+  const row=document.createElement('div');row.className='history-card';
+  const info=document.createElement('div');info.append(companyText('strong',item.delivery_date+' · '+item.shift_start),companyText('small',rw(item.status)+' · '+rw('source')+' #'+item.source_run_id+' · v'+item.revision));
+  row.append(info,releaseButton('view',()=>viewRelease(item.id),releaseBusy));list.append(row);
+ }
+ if(!releaseItems.length)list.append(companyText('p',rw('empty')));
+ $('releasedDetail').hidden=!releaseDetail;
+ $('cancelRelease').hidden=!releaseWriter()||releaseDetail?.status!=='released';$('cancelRelease').disabled=releaseBusy;
+}
+async function releaseRequest(path='',options={}){
+ const res=await fetch('/api/v1/dispatches'+path,{cache:'no-store',...options});
+ if(!res.ok){const err=Error('Dispatch request failed');err.status=res.status;throw err}
+ return res.json();
+}
+function releasePost(body){return {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}}
+async function releaseAction(action,uncertain=false){
+ if(releaseBusy)return;releaseBusy=true;renderReleases();
+ try{await action()}catch(e){releaseMessage(e.status===409?'conflict':uncertain&&!e.status?'unknown':'error')}
+ finally{releaseBusy=false;renderReleases()}
+}
+async function fetchReleaseList(){
+ releaseItems=await releaseRequest('?limit='+RELEASE_PAGE+'&offset='+releaseOffset);renderReleases();
+}
+async function refreshReleases(){
+ invalidateReleasePreview();releaseDetail=null;releaseMessage('loading');
+ await fetchReleaseList();
+ if(releaseWriter()){
+  const [plans,runs]=await Promise.all([planningRequest(),fetch('/api/v1/runs',{cache:'no-store'}).then(safeResponse)]);
+  releasePlans=plans;releaseRuns=runs;
+  releaseSelect($('releasePlan'),plans,x=>x.name+' · v'+x.revision);
+  releaseSelect($('releaseRun'),runs,x=>'#'+x.id+' · '+x.scenario_name+' · '+new Date(x.created_at).toLocaleString(lang==='de'?'de-DE':'en-GB'));
+ }
+ releaseMessage('');
+}
+$('openDispatches').onclick=()=>{
+ if(!workspaceReady||!workspace.authenticated)return;
+ releaseOffset=0;releaseItems=[];releasePlans=[];releaseRuns=[];releaseDetail=null;releasePreviewData=null;
+ $('releasePlan').replaceChildren();$('releaseRun').replaceChildren();$('releaseDate').value='';$('releaseShift').value=$('shiftStart').value;
+ $('releaseConfirm').checked=false;$('releaseBreak').checked=false;
+ $('dispatchDialog').showModal();releaseAction(refreshReleases);
+};
+$('closeDispatches').onclick=()=>{if(!releaseBusy)$('dispatchDialog').close()};
+$('dispatchDialog').addEventListener('cancel',e=>{if(releaseBusy)e.preventDefault()});
+$('dispatchRefresh').onclick=()=>releaseAction(refreshReleases);
+$('releasePlan').onchange=$('releaseRun').onchange=()=>{invalidateReleasePreview();releaseMessage('')};
+for(const id of ['releaseDate','releaseShift'])$(id).oninput=()=>{$('releaseConfirm').checked=false;renderReleases()};
+for(const id of ['releaseBreak','releaseConfirm'])$(id).onchange=renderReleases;
+$('releasePreview').onclick=()=>{const source=releaseSource();if(!source||!releaseWriter())return;invalidateReleasePreview();releaseAction(async()=>{
+ releasePreviewData=await releaseRequest('/preview',releasePost(source));
+ renderReleaseSnapshot($('releasePreviewDetails'),releasePreviewData.snapshot);releaseMessage('');
+})};
+$('releaseSubmit').onclick=()=>{
+ if($('releaseSubmit').disabled||!releaseWriter())return;
+ const source=releaseSource(),preview=releasePreviewData;
+ if(!source||source.scenario_id!==preview.scenario_id||source.scenario_revision!==preview.scenario_revision||source.source_run_id!==preview.source_run_id)return;
+ const body={...source,delivery_date:$('releaseDate').value,shift_start:$('releaseShift').value,break_reviewed:preview.break_review_required&&$('releaseBreak').checked};
+ const signature=JSON.stringify(body);
+ if(!releaseAttempt||releaseAttempt.signature!==signature)releaseAttempt={signature,key:Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('')};
+ releaseAction(async()=>{
+  const item=await releaseRequest('',releasePost({...body,request_key:releaseAttempt.key}));
+  invalidateReleasePreview();releaseDetail=item;renderReleaseDetail();releaseMessage('success');
+  releaseOffset=0;await fetchReleaseList();
+ },true);
+};
+function renderReleaseDetail(){
+ const target=$('releasedDetails');target.replaceChildren();if(!releaseDetail)return;
+ const heading=companyText('h4',releaseDetail.delivery_date+' · '+releaseDetail.shift_start+' · '+rw(releaseDetail.status)+' · v'+releaseDetail.revision);target.append(heading);
+ if(releaseDetail.break_reviewed)target.append(companyText('p',rw('reviewed')));
+ const body=document.createElement('div');target.append(body);renderReleaseSnapshot(body,releaseDetail.snapshot);
+}
+function viewRelease(id){releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(id));renderReleaseDetail();releaseMessage('')})}
+$('cancelRelease').onclick=()=>{
+ const item=releaseDetail;if(!item||!releaseWriter()||item.status!=='released'||!confirm(rw('cancelConfirm')))return;
+ releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(item.id)+'/cancel',releasePost({revision:item.revision}));renderReleaseDetail();releaseMessage('cancelSuccess');await fetchReleaseList()},true);
+};
+$('releasePrev').onclick=()=>releaseAction(async()=>{releaseOffset=Math.max(0,releaseOffset-RELEASE_PAGE);releaseDetail=null;await fetchReleaseList()});
+$('releaseNext').onclick=()=>releaseAction(async()=>{releaseOffset+=RELEASE_PAGE;releaseDetail=null;await fetchReleaseList()});
 
 translate();bootWorkspace();
 </script>

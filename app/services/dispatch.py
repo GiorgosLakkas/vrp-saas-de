@@ -156,6 +156,41 @@ def _eligible(request,result,reviewed):
         deny()
 
 
+def _source_snapshot(db,owner,body):
+    saved=planning._find(db,body.scenario_id,owner)
+    if saved["revision"]!=body.scenario_revision:
+        raise HTTPException(409,"Saved plan changed; reload and recalculate")
+    run=db.execute("SELECT * FROM optimization_runs WHERE organization_id=? AND id=?",
+                   (owner,body.source_run_id)).fetchone()
+    if run is None:
+        raise HTTPException(404,"Optimization run not found")
+    try:
+        current=OptimizationRequest.model_validate(planning._detail(saved)["scenario"])
+        original=OptimizationRequest.model_validate(json.loads(run["request_json"]))
+        result=json.loads(run["response_json"])
+    except (ValidationError,ValueError,TypeError):
+        raise HTTPException(409,"Saved plan or stored result is invalid") from None
+    if current.model_dump(mode="json")!=original.model_dump(mode="json"):
+        raise HTTPException(409,"Stored optimization does not match saved plan; recalculate")
+    if not isinstance(result,dict) or not run["feasible"]:
+        raise HTTPException(409,"Stored result is not eligible for dispatch")
+    _eligible(original,result,True)
+    return {"request":original.model_dump(mode="json"),"response":result,
+            "source_run_created_at":run["created_at"],"schema_version":1}
+
+
+def preview(actor,body):
+    # Read-only, advisory preview. Release repeats every check under write locks.
+    owner=_tenant(actor)
+    if actor.role not in ("admin","dispatcher"):
+        raise HTTPException(403,"Dispatch requires a dispatcher or administrator")
+    with storage.connect() as db:
+        snapshot=_source_snapshot(db,owner,body)
+        return {"scenario_id":body.scenario_id,"scenario_revision":body.scenario_revision,
+                "source_run_id":body.source_run_id,"snapshot":snapshot,
+                "break_review_required":snapshot["response"]["warnings"]==[BREAK_REVIEW_ADVISORY]}
+
+
 def release(actor,body):
     owner = _tenant(actor)
     command=body.model_dump(mode="json")
@@ -172,32 +207,16 @@ def release(actor,body):
             if existing["request_hash"]!=fingerprint:
                 raise HTTPException(409,"Release request key was used with different inputs")
             return _detail(existing)
-        saved=planning._find(db,body.scenario_id,owner)
-        if saved["revision"]!=body.scenario_revision:
-            raise HTTPException(409,"Saved plan changed; reload and recalculate")
-        run=db.execute("SELECT * FROM optimization_runs WHERE organization_id=? AND id=?",
-                       (owner,body.source_run_id)).fetchone()
-        if run is None:
-            raise HTTPException(404,"Optimization run not found")
-        try:
-            current=OptimizationRequest.model_validate(planning._detail(saved)["scenario"])
-            original=OptimizationRequest.model_validate(json.loads(run["request_json"]))
-            result=json.loads(run["response_json"])
-        except (ValidationError,ValueError,TypeError):
-            raise HTTPException(409,"Saved plan or stored result is invalid") from None
-        if current.model_dump(mode="json")!=original.model_dump(mode="json"):
-            raise HTTPException(409,"Stored optimization does not match saved plan; recalculate")
-        if not isinstance(result,dict) or not run["feasible"]:
-            raise HTTPException(409,"Stored result is not eligible for dispatch")
-        _eligible(original,result,body.break_reviewed)
+        snapshot=_source_snapshot(db,owner,body)
+        result=snapshot['response']
+        if result['warnings']==[BREAK_REVIEW_ADVISORY] and not body.break_reviewed:
+            raise HTTPException(409,"Break review confirmation required")
         if db.execute("SELECT id FROM dispatches WHERE organization_id=? AND delivery_date=? AND status='released'",
                       (owner,body.delivery_date.isoformat())).fetchone():
             raise HTTPException(409,"An active dispatch already exists for this delivery date")
         count=db.execute("SELECT COUNT(*) AS n FROM dispatches WHERE organization_id=?",(owner,)).fetchone()["n"]
         if count>=MAX_RELEASES:
             raise HTTPException(409,"Dispatch retention limit reached; contact operator")
-        snapshot={"request":original.model_dump(mode="json"),"response":result,
-                  "source_run_created_at":run["created_at"],"schema_version":1}
         dispatch_id=uuid4().hex
         db.execute("""INSERT INTO dispatches(id,organization_id,source_run_id,scenario_id,scenario_revision,
                       delivery_date,shift_start,status,revision,approved_by,created_at,break_reviewed,

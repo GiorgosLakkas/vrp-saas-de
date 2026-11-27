@@ -10,11 +10,14 @@ from app.services import dispatch
 router=APIRouter(prefix="/api/v1/dispatches",tags=["dispatch"],dependencies=[Depends(principal)])
 
 
-class DispatchRelease(BaseModel):
+class DispatchSource(BaseModel):
     model_config=ConfigDict(extra="forbid")
     source_run_id:int=Field(ge=1)
     scenario_id:str=Field(min_length=1,max_length=128)
     scenario_revision:int=Field(ge=1)
+
+
+class DispatchRelease(DispatchSource):
     delivery_date:date
     shift_start:str=Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     break_reviewed:StrictBool=False
@@ -30,6 +33,11 @@ class DispatchCancel(BaseModel):
 def list_dispatches(limit:int=Query(default=50,ge=1,le=100),offset:int=Query(default=0,ge=0),
                     actor:Principal=Depends(principal)):
     return dispatch.list_releases(actor,limit,offset)
+
+
+@router.post("/preview")
+def preview_dispatch(body:DispatchSource,actor:Principal=Depends(principal)):
+    return dispatch.preview(actor,body)
 
 
 @router.get("/{dispatch_id}")
