@@ -23,7 +23,7 @@ Clock times are arithmetic from the released HH:MM planning start with
 day offsets for overnight work, not converted using the phone timezone.
 These are planned civil clock labels, not DST-resolved timestamps or live
 ETAs. Actual breaks and driving/working-time rules remain the operator's
-responsibility. No execution actions yet.
+responsibility. Execution reporting is introduced separately in [Sprint 16D](SPRINT16D.md).
 
 ## Safety / refresh
 

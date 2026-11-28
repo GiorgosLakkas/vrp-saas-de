@@ -43,8 +43,8 @@ admin, dispatcher or viewer. Cancelled releases retain reported history.
 Resolved counts delivered+failed+skipped; all_resolved does not mean all
 delivered or legally completed. Release status remains released/cancelled
 until an explicit lifecycle policy is implemented. No dispatcher status
-mutation. No polling, dashboard or driver reporting controls in this
-first backend milestone.
+mutation. The browser interfaces below use explicit refreshes; no GPS
+or automatic polling.
 
 ## Lifecycle and concurrency
 
@@ -57,8 +57,39 @@ No separate event retention; cancelled release retention deletes its
 associated execution history. Backup/restore must reconcile reported
 outcomes before resuming access. No new paid dependencies.
 
+## Driver and dispatcher interfaces (16D continuation)
+
+The mobile manifest loads current stop progress separately after loading the
+authorized route; mismatched IDs/stop sequences or a failed read hide the
+manifest. Each stop displays the current reported state and UTC server receipt
+timestamp, if any. Pending/arrived stops expose only permitted next statuses,
+and failed/skipped require a controlled reason. Confirmation identifies the
+stop and outcome; final statuses are read-only. Each write uses the current
+stop version and a fresh random request key. Controls are hidden while a
+report is submitted and revalidated. After acknowledgement, the portal
+fetches the current route and progress, never optimistically marks a stop.
+
+If a report or its follow-up read fails or is interrupted, the portal hides
+the manifest, shows an unconfirmed-report warning and blocks reporting until
+the affected route is reopened and its server state is fetched. No automatic
+resubmission or offline queue. The warning is in memory, not persistent across
+reloads/sign-out; always check the server state before retrying on any device.
+A lost response after commit is reconciled by current stop state/version.
+If access was revoked, contact dispatch; no unauthorized retry.
+
+Company dispatch detail now shows reported counts, a resolved progress bar,
+per-vehicle current states and read-only event history including exception
+reasons and UTC receipt times. Explicit refresh (also when opening, releasing
+or cancelling) fetches server data. Cancelled dispatches retain historical
+reports. Read-only company viewers can see progress. No GPS, automatic
+refresh, dispatcher corrections or automatic dispatch completion.
+A resolved stop may be failed/skipped, not necessarily delivered.
+
 API tests cover valid and invalid transitions, reason validation, replay,
 stale versions, isolation, reassignment, cancellation, cookie origin and
 logout. Cross-backend tests cover concurrent identical and competing
-reports, export and cascade retention. CI required before merge. Next:
-bilingual reporting and dispatcher progress UI, then integrated acceptance.
+reports, export and cascade retention. Chromium HTTP/HTTPS journeys cover
+arrival, delivery, failed-reason validation, a simulated unavailable
+response, fresh-read reconciliation, dispatcher counts and retained
+cancelled history. CI required before merge. Next: Sprint 16E integrated
+acceptance, recovery and operational readiness.

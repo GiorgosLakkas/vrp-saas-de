@@ -2,20 +2,27 @@
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>RoutePilot Driver</title>
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#f4f7fc;color:#19263d;font:16px/1.5 system-ui,sans-serif}main{max-width:620px;margin:auto;padding:clamp(12px,4vw,24px)}header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 0 20px}h1{font-size:25px;margin:0 0 12px}h2{font-size:20px;margin:16px 0 8px}p{color:#53647d;margin:8px 0 14px}section{background:white;border:1px solid #dce4f1;border-radius:16px;padding:clamp(12px,4vw,20px);margin-bottom:16px}button,input,a.nav{font:inherit;border-radius:10px;min-height:46px}button,a.nav{background:#315cdd;color:white;border:0;padding:10px 15px;font-weight:650;cursor:pointer}button.secondary,a.nav.secondary{background:white;color:#315cdd;border:1px solid #ccd7e9}button:disabled{opacity:.5}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #315cdd;outline-offset:2px}input{width:100%;border:1px solid #ccd7e9;padding:12px;margin:8px 0 14px;min-width:0}form button{width:100%}.route{border-top:1px solid #e4e9f2;padding:14px 0;display:grid;gap:8px}.route strong{display:block;overflow-wrap:anywhere}.actions{display:flex;gap:10px;flex-wrap:wrap}#message{color:#a52722;min-height:24px}a{color:#315cdd}a.nav{display:block;text-decoration:none;text-align:center;margin:8px 0}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.metric{background:#f4f7fc;border-radius:10px;padding:10px;overflow-wrap:anywhere}.metric small{display:block;color:#53647d}.metric strong{font-size:18px}.stop-list{list-style:none;margin:0;padding:0}.stop{border:1px solid #dce4f1;border-radius:12px;padding:12px;margin:10px 0;overflow-wrap:anywhere}.stop h3{font-size:17px;margin:0 0 8px}.stop p{font-size:14px;margin:4px 0}.stop .time{font-size:21px;font-weight:700;color:#19263d}.notice{border-left:3px solid #a16a19;padding:8px 12px;background:#fff9ef;color:#604319}.muted{font-size:13px;color:#53647d}.break{border-top:1px solid #dce4f1;padding:8px 0}#manifestStatus{font-size:13px;color:#53647d}#manifestHeading{overflow-wrap:anywhere}#routes,#manifestStops{min-width:0}
+.report-controls{display:grid;gap:8px;margin-top:12px;border-top:1px solid #dce4f1;padding-top:12px}.report-controls select{width:100%;min-height:46px;border:1px solid #ccd7e9;border-radius:9px;background:white;color:#19263d;font:inherit;padding:8px;min-width:0}.report-controls button{width:100%}.stop-state{display:inline-block;font-weight:700;font-size:13px;padding:4px 9px;border-radius:7px;background:#eef1f6;color:#394a63}.stop-state.delivered{background:#e9f7ef;color:#16643a}.stop-state.failed,.stop-state.skipped{background:#fff3e8;color:#914919}.stop-state.arrived{background:#eaf1ff;color:#2856ac}.report-summary{margin:12px 0}.report-summary progress{width:100%;height:12px;accent-color:#315cdd}#reportNotice{font-size:14px}
 </style></head><body><main>
 <header><strong>RoutePilot Driver</strong><div class="actions"><button id="de" type="button" class="secondary" lang="de">DE</button><button id="en" type="button" class="secondary" lang="en">EN</button></div></header>
 <section id="driverLogin" hidden><h1 id="title"></h1><p id="intro"></p><form id="loginForm"><label for="token" id="tokenLabel"></label><input id="token" type="password" required maxlength="128" autocomplete="off" spellcheck="false"><button id="loginButton" type="submit"></button></form></section>
 <section id="driverHome" hidden><h1 id="homeTitle"></h1><p id="driverName"></p><div class="actions"><button id="refresh" type="button"></button><button id="logout" class="secondary" type="button"></button></div><div id="routePicker"><p id="routeNote"></p><label for="deliveryDate" id="deliveryDateLabel"></label><input id="deliveryDate" type="date"><div class="actions"><button id="applyDate" class="secondary" type="button"></button><button id="clearDate" class="secondary" type="button"></button></div><div id="routes"></div><div class="actions"><button id="previous" class="secondary" type="button"></button><button id="next" class="secondary" type="button"></button></div></div></section>
-<section id="manifest" hidden aria-labelledby="manifestHeading"><button id="backRoutes" class="secondary" type="button"></button><h1 id="manifestHeading" tabindex="-1"></h1><p id="manifestStatus" role="status"></p><p id="manifestNotice" class="notice"></p><div id="manifestMetrics" class="metrics"></div><h2 id="depotHeading"></h2><div id="manifestDepot"></div><h2 id="stopHeading"></h2><ol id="manifestStops" class="stop-list"></ol><h2 id="breakHeading"></h2><div id="manifestBreaks"></div><h2 id="navHeading"></h2><p id="navNotice" class="muted"></p><div id="manifestNavigation"></div></section>
-<p id="message" role="status" aria-live="polite"></p><button id="retryLogout" type="button" class="secondary" hidden></button><a href="/login" id="companyLink"></a>
+<section id="manifest" hidden aria-labelledby="manifestHeading"><button id="backRoutes" class="secondary" type="button"></button><h1 id="manifestHeading" tabindex="-1"></h1><p id="manifestStatus" role="status"></p><p id="manifestNotice" class="notice"></p><div id="manifestMetrics" class="metrics"></div><div id="manifestProgress" class="report-summary"></div><h2 id="depotHeading"></h2><div id="manifestDepot"></div><h2 id="stopHeading"></h2><ol id="manifestStops" class="stop-list"></ol><h2 id="breakHeading"></h2><div id="manifestBreaks"></div><h2 id="navHeading"></h2><p id="navNotice" class="muted"></p><div id="manifestNavigation"></div></section>
+<p id="message" role="status" aria-live="polite"></p><p id="reportNotice" class="notice" role="status" hidden></p><button id="retryLogout" type="button" class="secondary" hidden></button><a href="/login" id="companyLink"></a>
 </main><script>
 const $=id=>document.getElementById(id);
 const words={
-en:{title:'Driver sign-in',intro:'Use the driver credential issued by your administrator.',token:'Driver credential',login:'Sign in',home:'Assigned routes',note:'Released assignments only. Select a delivery date or view all dates. Confirm your assignment before starting.',refresh:'Refresh',logout:'Sign out',empty:'No active assigned routes.',previous:'Previous',next:'Next',company:'Company sign-in',invalid:'Credential or session invalid, expired or revoked.',error:'Connection or request failed. Route data is hidden until refreshed successfully.',rate:'Too many requests or sessions. Try again later.',loading:'Checking access…',date:'Delivery date',filter:'Filter date',all:'All dates',open:'Open route',back:'Back to routes',notice:'Planned local clock times from the released planning start; not live ETAs. No timezone or daylight-saving adjustment. Review breaks and actual road conditions. No delivery status reporting yet.',stops:'Delivery stops',distance:'Planned distance',duration:'Planned duration',load:'Total demand',units:'Demand units',depot:'Depot',depart:'Planned departure',return:'Planned return',arrival:'Planned arrival',window:'Service window',service:'Planned service',serviceStart:'Service starts',departure:'Planned departure',coords:'Coordinates',noWindow:'No specified window',from:'From',until:'Until',breaks:'Modeled breaks',breakNone:'No modeled breaks listed. Follow actual working-time and rest requirements.',nav:'Route navigation',navNote:'Links send coordinates to Google Maps only when opened. Actual directions may differ. Review the planned stop order, and use only while safely stopped.',leg:'Open route leg',navigate:'Navigate to stop',navigateDepot:'Navigate to depot',unavailable:'Assignment no longer available. Refresh your route list.',checked:'Last checked',day:'day',min:'min',hours:'h',noLinks:'No valid route navigation links.',offline:'Offline — route data hidden. Reconnect and refresh.',signingOut:'Signing out…',logoutFailed:'Sign-out not confirmed. Route data is hidden. Reconnect if needed and retry sign-out before leaving this device.',retryLogout:'Retry sign-out'},
-de:{title:'Fahrer-Anmeldung',intro:'Den Fahrerschlüssel Ihres Administrators verwenden.',token:'Fahrerschlüssel',login:'Anmelden',home:'Zugewiesene Touren',note:'Nur freigegebene Zuweisungen. Liefertag wählen oder alle Tage anzeigen. Zuweisung vor Fahrtbeginn prüfen.',refresh:'Aktualisieren',logout:'Abmelden',empty:'Keine aktiven zugewiesenen Touren.',previous:'Zurück',next:'Weiter',company:'Unternehmensanmeldung',invalid:'Schlüssel oder Sitzung ungültig, abgelaufen oder widerrufen.',error:'Verbindung oder Anfrage fehlgeschlagen. Tourdaten bleiben bis zur erfolgreichen Aktualisierung verborgen.',rate:'Zu viele Anfragen oder Sitzungen. Später erneut versuchen.',loading:'Zugriff wird geprüft…',date:'Liefertag',filter:'Tag filtern',all:'Alle Tage',open:'Tour öffnen',back:'Zurück zu Touren',notice:'Geplante lokale Uhrzeiten ab freigegebenem Planungsbeginn; keine Live-Ankunftszeiten. Keine Zeitzonen- oder Sommerzeitanpassung. Pausen und tatsächliche Straßenbedingungen prüfen. Noch keine Lieferstatusmeldungen.',stops:'Lieferstopps',distance:'Geplante Strecke',duration:'Geplante Dauer',load:'Gesamtbedarf',units:'Bedarfseinheiten',depot:'Depot',depart:'Geplante Abfahrt',return:'Geplante Rückkehr',arrival:'Geplante Ankunft',window:'Servicezeitfenster',service:'Geplante Servicezeit',serviceStart:'Servicebeginn',departure:'Geplante Abfahrt',coords:'Koordinaten',noWindow:'Kein Zeitfenster vorgegeben',from:'Ab',until:'Bis',breaks:'Modellierte Pausen',breakNone:'Keine modellierten Pausen aufgeführt. Tatsächliche Arbeitszeit- und Ruhezeitregeln beachten.',nav:'Tourennavigation',navNote:'Koordinaten werden erst beim Öffnen an Google Maps übermittelt. Tatsächliche Wege können abweichen. Geplante Stoppfolge prüfen; nur im sicheren Stand bedienen.',leg:'Streckenabschnitt öffnen',navigate:'Zum Stopp navigieren',navigateDepot:'Zum Depot navigieren',unavailable:'Zuweisung nicht mehr verfügbar. Tourenliste aktualisieren.',checked:'Zuletzt geprüft',day:'Tag',min:'Min.',hours:'Std.',noLinks:'Keine gültigen Navigationslinks.',offline:'Offline – Tourdaten verborgen. Verbindung herstellen und aktualisieren.',signingOut:'Abmeldung läuft…',logoutFailed:'Abmeldung nicht bestätigt. Tourdaten sind verborgen. Verbindung bei Bedarf herstellen und vor Verlassen des Geräts erneut abmelden.',retryLogout:'Abmeldung wiederholen'}};
+en:{title:'Driver sign-in',intro:'Use the driver credential issued by your administrator.',token:'Driver credential',login:'Sign in',home:'Assigned routes',note:'Released assignments only. Select a delivery date or view all dates. Confirm your assignment before starting.',refresh:'Refresh',logout:'Sign out',empty:'No active assigned routes.',previous:'Previous',next:'Next',company:'Company sign-in',invalid:'Credential or session invalid, expired or revoked.',error:'Connection or request failed. Route data is hidden until refreshed successfully.',rate:'Too many requests or sessions. Try again later.',loading:'Checking access…',date:'Delivery date',filter:'Filter date',all:'All dates',open:'Open route',back:'Back to routes',notice:'Planned local clock times from the released planning start; not live ETAs. No timezone or daylight-saving adjustment. Review breaks and actual road conditions. Report outcomes only while safely stopped. Terminal outcomes cannot be edited.',stops:'Delivery stops',distance:'Planned distance',duration:'Planned duration',load:'Total demand',units:'Demand units',depot:'Depot',depart:'Planned departure',return:'Planned return',arrival:'Planned arrival',window:'Service window',service:'Planned service',serviceStart:'Service starts',departure:'Planned departure',coords:'Coordinates',noWindow:'No specified window',from:'From',until:'Until',breaks:'Modeled breaks',breakNone:'No modeled breaks listed. Follow actual working-time and rest requirements.',nav:'Route navigation',navNote:'Links send coordinates to Google Maps only when opened. Actual directions may differ. Review the planned stop order, and use only while safely stopped.',leg:'Open route leg',navigate:'Navigate to stop',navigateDepot:'Navigate to depot',unavailable:'Assignment no longer available. Refresh your route list.',checked:'Last checked',day:'day',min:'min',hours:'h',noLinks:'No valid route navigation links.',offline:'Offline — route data hidden. Reconnect and refresh.',signingOut:'Signing out…',logoutFailed:'Sign-out not confirmed. Route data is hidden. Reconnect if needed and retry sign-out before leaving this device.',retryLogout:'Retry sign-out'},
+de:{title:'Fahrer-Anmeldung',intro:'Den Fahrerschlüssel Ihres Administrators verwenden.',token:'Fahrerschlüssel',login:'Anmelden',home:'Zugewiesene Touren',note:'Nur freigegebene Zuweisungen. Liefertag wählen oder alle Tage anzeigen. Zuweisung vor Fahrtbeginn prüfen.',refresh:'Aktualisieren',logout:'Abmelden',empty:'Keine aktiven zugewiesenen Touren.',previous:'Zurück',next:'Weiter',company:'Unternehmensanmeldung',invalid:'Schlüssel oder Sitzung ungültig, abgelaufen oder widerrufen.',error:'Verbindung oder Anfrage fehlgeschlagen. Tourdaten bleiben bis zur erfolgreichen Aktualisierung verborgen.',rate:'Zu viele Anfragen oder Sitzungen. Später erneut versuchen.',loading:'Zugriff wird geprüft…',date:'Liefertag',filter:'Tag filtern',all:'Alle Tage',open:'Tour öffnen',back:'Zurück zu Touren',notice:'Geplante lokale Uhrzeiten ab freigegebenem Planungsbeginn; keine Live-Ankunftszeiten. Keine Zeitzonen- oder Sommerzeitanpassung. Pausen und tatsächliche Straßenbedingungen prüfen. Lieferstatus nur im sicheren Stand melden. Endgültige Ergebnisse können nicht geändert werden.',stops:'Lieferstopps',distance:'Geplante Strecke',duration:'Geplante Dauer',load:'Gesamtbedarf',units:'Bedarfseinheiten',depot:'Depot',depart:'Geplante Abfahrt',return:'Geplante Rückkehr',arrival:'Geplante Ankunft',window:'Servicezeitfenster',service:'Geplante Servicezeit',serviceStart:'Servicebeginn',departure:'Geplante Abfahrt',coords:'Koordinaten',noWindow:'Kein Zeitfenster vorgegeben',from:'Ab',until:'Bis',breaks:'Modellierte Pausen',breakNone:'Keine modellierten Pausen aufgeführt. Tatsächliche Arbeitszeit- und Ruhezeitregeln beachten.',nav:'Tourennavigation',navNote:'Koordinaten werden erst beim Öffnen an Google Maps übermittelt. Tatsächliche Wege können abweichen. Geplante Stoppfolge prüfen; nur im sicheren Stand bedienen.',leg:'Streckenabschnitt öffnen',navigate:'Zum Stopp navigieren',navigateDepot:'Zum Depot navigieren',unavailable:'Zuweisung nicht mehr verfügbar. Tourenliste aktualisieren.',checked:'Zuletzt geprüft',day:'Tag',min:'Min.',hours:'Std.',noLinks:'Keine gültigen Navigationslinks.',offline:'Offline – Tourdaten verborgen. Verbindung herstellen und aktualisieren.',signingOut:'Abmeldung läuft…',logoutFailed:'Abmeldung nicht bestätigt. Tourdaten sind verborgen. Verbindung bei Bedarf herstellen und vor Verlassen des Geräts erneut abmelden.',retryLogout:'Abmeldung wiederholen'}};
+const executionWords={
+ en:{pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',resolved:'Resolved',status:'Delivery status',reported:'Last report (UTC)',selectStatus:'Select status',selectReason:'Select reason',reason:'Reason',submit:'Record status',terminal:'This outcome is final. Confirm the selected stop and status.',confirm:'Record',confirmed:'Report recorded; progress refreshed.',conflict:'Stop changed. Reopen the route and review current progress.',uncertain:'A report outcome was not confirmed. Reopen that route and check the server status before reporting again. If it is no longer assigned, contact dispatch.',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',allResolved:'All stops resolved; review failed or skipped deliveries separately.'},
+ de:{pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',resolved:'Bearbeitet',status:'Lieferstatus',reported:'Letzte Meldung (UTC)',selectStatus:'Status wählen',selectReason:'Grund wählen',reason:'Grund',submit:'Status melden',terminal:'Dieses Ergebnis ist endgültig. Stopp und Status bestätigen.',confirm:'Melden',confirmed:'Meldung gespeichert; Fortschritt aktualisiert.',conflict:'Stopp wurde geändert. Tour erneut öffnen und aktuellen Fortschritt prüfen.',uncertain:'Eine Meldung wurde nicht bestätigt. Diese Tour erneut öffnen und Serverstatus prüfen, bevor erneut gemeldet wird. Bei entfallener Zuweisung die Disposition kontaktieren.',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',allResolved:'Alle Stopps bearbeitet; fehlgeschlagene oder übersprungene Lieferungen separat prüfen.'}};
+const states=['pending','arrived','delivered','failed','skipped'];
+const reasons=['customer_closed','customer_unavailable','refused','incorrect_address','damaged_goods','access_problem','other'];
+const terminalStates=new Set(['delivered','failed','skipped']);
 let lang='de';try{lang=localStorage.getItem('routepilot_language')==='en'?'en':'de'}catch(_){}
-let data=null,detail=null,selected=null,busy=false,logoutPending=false,status='',offset=0,filter='',checkedAt=null,epoch=0,controller=null;const size=25;
-function text(k){return words[lang][k]}
+let data=null,detail=null,progress=null,selected=null,busy=false,logoutPending=false,status='',offset=0,filter='',checkedAt=null,epoch=0,controller=null,uncertainAssignment=null;const size=25;
+function text(k){return words[lang][k]||executionWords[lang][k]}
 function el(tag,value,cls){const node=document.createElement(tag);if(value!=null)node.textContent=value;if(cls)node.className=cls;return node}
 function number(value){return Number.isFinite(value)?new Intl.NumberFormat(lang==='de'?'de-DE':'en-GB',{maximumFractionDigits:2}).format(value):'—'}
 // Civil planning-clock arithmetic, deliberately independent of phone timezone/DST.
@@ -47,16 +54,21 @@ function windowLabel(shift,stop){
  return plannedClock(shift,early)+' – '+plannedClock(shift,late)
 }
 function clearManifest(){
- detail=null;checkedAt=null;
- for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();
+ detail=null;progress=null;checkedAt=null;
+ for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestProgress','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();
  $('manifest').hidden=true;
 }
 function renderManifest(){
- const root=$('manifest');root.hidden=!detail||busy||!data||!navigator.onLine;if(root.hidden){for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();return}
+ const root=$('manifest');root.hidden=!detail||!progress||busy||!data||!navigator.onLine;if(root.hidden){for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestProgress','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();return}
  const route=detail.route,shift=detail.shift_start,stops=route.stops_detail;
  $('manifestHeading').textContent=detail.delivery_date+' · '+route.vehicle_id;
  $('manifestStatus').textContent=text('checked')+': '+checkedAt.toLocaleTimeString(lang==='de'?'de-DE':'en-GB');
  $('manifestMetrics').replaceChildren(metric(text('stops'),stops.length),metric(text('distance'),number(route.total_distance_km)+' km'),metric(text('duration'),duration(route.total_duration_seconds)),metric(text('load'),number(stops.reduce((sum,stop)=>sum+stop.demand,0))));
+ const report=$('manifestProgress');report.replaceChildren(el('strong',text('resolved')+': '+progress.resolved+' / '+progress.total));
+ const bar=el('progress');bar.max=Math.max(1,progress.total);bar.value=progress.resolved;bar.setAttribute('aria-label',text('resolved'));report.append(bar);
+ report.append(el('p',states.map(s=>text(s)+': '+progress.counts[s]).join(' · '),'muted'));
+ if(progress.all_resolved)report.append(el('p',text('allResolved'),'muted'));
+ const bySequence=new Map(progress.stops.map(s=>[s.sequence,s]));
  const depot=detail.depot;
  $('manifestDepot').replaceChildren(el('p',depot.address||text('coords')+': '+number(depot.lat)+' / '+number(depot.lon)),el('p',text('depart')+': '+plannedClock(shift,route.depot_departure_seconds)),el('p',text('return')+': '+plannedClock(shift,route.depot_return_seconds)));
  const depotNav=pointLink(depot.lat,depot.lon,text('navigateDepot'));if(depotNav)$('manifestDepot').append(depotNav);
@@ -65,7 +77,10 @@ function renderManifest(){
   const li=el('li',null,'stop');
   li.append(el('h3',stop.sequence+'. '+stop.id),el('p',text('arrival'), 'muted'),el('div',plannedClock(shift,stop.arrival_seconds),'time'),el('p',text('window')+': '+windowLabel(shift,stop)),el('p',text('serviceStart')+': '+plannedClock(shift,stop.start_service_seconds)+' · '+text('departure')+': '+plannedClock(shift,stop.departure_seconds)),el('p',text('units')+': '+number(stop.demand)+' · '+text('service')+': '+number(stop.service_seconds/60)+' '+text('min')));
   li.append(el('p',text('coords')+': '+(validPoint(stop.lat,stop.lon)?stop.lat.toFixed(6)+', '+stop.lon.toFixed(6):'—'),'muted'));
-  const link=pointLink(stop.lat,stop.lon,text('navigate'));if(link)li.append(link);list.append(li)
+  const link=pointLink(stop.lat,stop.lon,text('navigate'));if(link)li.append(link);
+  const state=bySequence.get(stop.sequence);
+  if(state)li.append(reportControls(stop,state));
+  list.append(li)
  }
  const breaks=$('manifestBreaks');breaks.replaceChildren();
  for(const pause of route.break_events)breaks.append(el('p',plannedClock(shift,pause.start_seconds)+' – '+plannedClock(shift,pause.end_seconds)+' · '+number(pause.duration_seconds/60)+' '+text('min'),'break'));
@@ -74,10 +89,49 @@ function renderManifest(){
  route.navigation_urls.forEach((raw,index)=>{const safe=safeLeg(raw);if(safe)nav.append(navLink(text('leg')+' '+(index+1),safe))});
  if(!nav.children.length)nav.append(el('p',text('noLinks')));
 }
+function selectOption(value,label){const option=el('option',label);option.value=value;return option}
+function reportControls(stop,state){
+ const controls=el('div',null,'report-controls');
+ controls.append(el('div',text(state.status),'stop-state '+state.status));
+ if(state.reason)controls.append(el('p',text('reason')+': '+text(state.reason)));
+ if(state.recorded_at)controls.append(el('p',text('reported')+': '+new Date(state.recorded_at).toISOString().replace('T',' ').replace('Z',''),'muted'));
+ if(terminalStates.has(state.status))return controls;
+ const statusId='report-status-'+stop.sequence,reasonId='report-reason-'+stop.sequence;
+ const label=el('label',text('status'));label.htmlFor=statusId;
+ const select=el('select');select.id=statusId;select.dataset.reportStatus=String(stop.sequence);
+ select.append(selectOption('',text('selectStatus')));
+ for(const value of (state.status==='pending'?['arrived','delivered','failed','skipped']:['delivered','failed','skipped']))select.append(selectOption(value,text(value)));
+ const reasonWrap=el('div'),reasonLabel=el('label',text('reason')),reason=el('select');reasonLabel.htmlFor=reasonId;reason.id=reasonId;reason.dataset.reportReason=String(stop.sequence);
+ reason.append(selectOption('',text('selectReason')));for(const value of reasons)reason.append(selectOption(value,text(value)));
+ reasonWrap.append(reasonLabel,reason);reasonWrap.hidden=true;
+ const submit=el('button',text('submit'));submit.type='button';submit.dataset.reportSubmit=String(stop.sequence);submit.disabled=true;
+ const sync=()=>{const needed=['failed','skipped'].includes(select.value);reasonWrap.hidden=!needed;submit.disabled=busy||!!uncertainAssignment||!select.value||(needed&&!reason.value)};
+ select.onchange=()=>{reason.value='';sync()};reason.onchange=sync;
+ submit.onclick=()=>reportStop(stop,state,select.value,reasonWrap.hidden?null:reason.value);
+ controls.append(label,select,reasonWrap,submit);sync();return controls
+}
+function reportStop(stop,state,next,reason){
+ if(busy||uncertainAssignment||!detail||!progress||!data||!navigator.onLine||!states.includes(next)||next==='pending'||terminalStates.has(state.status))return;
+ const current=progress.stops.find(s=>s.sequence===stop.sequence);
+ if(!current||current.version!==state.version||current.order_id!==stop.id)return;
+ if(next==='arrived'&&state.status!=='pending')return;
+ if(['failed','skipped'].includes(next)?!reasons.includes(reason):reason!==null)return;
+ if(!confirm(text('confirm')+': '+stop.id+' — '+text(next)+(reason?' · '+text(reason):'')+(terminalStates.has(next)?'\n'+text('terminal'):'')))return;
+ const id=detail.id,body={stop_sequence:stop.sequence,expected_version:state.version,status:next,reason,request_key:Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join('')};
+ uncertainAssignment=id;clearManifest();
+ action(async generation=>{
+  const event=await call('/routes/'+encodeURIComponent(id)+'/events',post(body));
+  if(generation!==epoch)return;
+  if(event.stop_sequence!==body.stop_sequence||event.version!==body.expected_version+1||event.status!==body.status||event.assignment_id!==id)throw Error('Event mismatch');
+  await loadDetail(id,generation);
+ },{reporting:true});
+}
 function render(){
  document.documentElement.lang=lang;
  for(const [id,key] of Object.entries({title:'title',intro:'intro',tokenLabel:'token',loginButton:'login',homeTitle:'home',routeNote:'note',refresh:'refresh',logout:'logout',previous:'previous',next:'next',companyLink:'company',deliveryDateLabel:'date',applyDate:'filter',clearDate:'all',backRoutes:'back',manifestNotice:'notice',depotHeading:'depot',stopHeading:'stops',breakHeading:'breaks',navHeading:'nav',navNotice:'navNote'}))$(id).textContent=text(key);
  $('message').textContent=status?text(status):'';
+ $('reportNotice').hidden=!uncertainAssignment||logoutPending||busy;$('reportNotice').textContent=uncertainAssignment?text('uncertain'):'';
+
  $('driverLogin').hidden=!!data||busy||logoutPending;$('driverHome').hidden=!data||logoutPending;
  $('retryLogout').textContent=text('retryLogout');$('retryLogout').hidden=!logoutPending||busy;
  $('companyLink').hidden=logoutPending;
@@ -97,15 +151,15 @@ function resetPrivate(){data=null;selected=null;clearManifest();offset=0}
 function interrupt(){
  epoch++;controller?.abort();controller=null;busy=false;resetPrivate();if(logoutPending)status='logoutFailed';render()
 }
-async function action(fn,{initial=false,signingOut=false}={}){
+async function action(fn,{initial=false,signingOut=false,reporting=false}={}){
  if(busy||logoutPending&&!signingOut)return;
  const generation=++epoch;const requestController=new AbortController();controller=requestController;
  const timeout=setTimeout(()=>requestController.abort(),15000);
  busy=true;status=signingOut?'signingOut':'loading';render();
- try{await fn(generation);if(generation===epoch)status=''}
+ try{await fn(generation);if(generation===epoch)status=reporting?'confirmed':''}
  catch(e){if(generation!==epoch)return;const retained=data;clearManifest();selected=null;
   if(e.status===401||initial){data=null;offset=0}else data=retained;
-  status=logoutPending?'logoutFailed':!navigator.onLine?'offline':e.status===401?'invalid':e.status===404?'unavailable':e.status===429?'rate':'error'
+  status=logoutPending?'logoutFailed':!navigator.onLine?'offline':e.status===401?'invalid':e.status===404?'unavailable':e.status===409?'conflict':e.status===429?'rate':'error'
  }finally{clearTimeout(timeout);if(generation===epoch){busy=false;controller=null;render()}}
 }
 async function load(generation){
@@ -113,16 +167,23 @@ async function load(generation){
  const result=await call('/routes?'+query);if(generation===epoch)data=result
 }
 async function loadDetail(id,generation){
- const result=await call('/routes/'+encodeURIComponent(id));
+ const path='/routes/'+encodeURIComponent(id);
+ const result=await call(path);
  if(generation!==epoch)return;
  if(result.id!==id||result.driver.id!==data?.driver.id)throw Error('Assignment mismatch');
- detail=result;selected=id;checkedAt=new Date()
+ const current=await call(path+'/progress');
+ if(generation!==epoch)return;
+ if(current.assignment_id!==id||current.dispatch_id!==result.dispatch_id||current.vehicle_id!==result.route.vehicle_id||
+    !Array.isArray(current.stops)||current.stops.length!==result.route.stops_detail.length||
+    !current.stops.every((s,i)=>s.sequence===result.route.stops_detail[i].sequence&&s.order_id===result.route.stops_detail[i].id&&states.includes(s.status)&&Number.isInteger(s.version)))throw Error('Progress mismatch');
+ detail=result;progress=current;selected=id;checkedAt=new Date();
+ if(uncertainAssignment===id)uncertainAssignment=null
 }
 function openRoute(id){
  if(!data?.assignments.some(a=>a.id===id)||busy)return;
  selected=id;clearManifest();action(async generation=>{await loadDetail(id,generation)}).then(()=>{if(detail?.id===id)$('manifestHeading').focus()})
 }
-$('loginForm').onsubmit=e=>{e.preventDefault();if(busy)return;const token=$('token').value;$('token').value='';action(async generation=>{await call('/session/login',post({token}));if(generation!==epoch)return;offset=0;await load(generation)})};
+$('loginForm').onsubmit=e=>{e.preventDefault();if(busy)return;const token=$('token').value;$('token').value='';action(async generation=>{await call('/session/login',post({token}));if(generation!==epoch)return;uncertainAssignment=null;offset=0;await load(generation)})};
 function signOut(){
  if(busy)return;
  logoutPending=true;resetPrivate();
@@ -130,7 +191,7 @@ function signOut(){
   const result=await call('/session/logout',{method:'POST'});
   if(generation!==epoch)return;
   if(result?.ok!==true)throw Error('Logout not confirmed');
-  logoutPending=false;filter='';$('deliveryDate').value='';
+  logoutPending=false;uncertainAssignment=null;filter='';$('deliveryDate').value='';
  },{signingOut:true})
 }
 $('logout').onclick=signOut;$('retryLogout').onclick=signOut;
