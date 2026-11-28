@@ -235,7 +235,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="section-divider"></div><h3 id="releasedHeading"></h3><div id="releasedList" class="history-list"></div>
 <div class="profile-actions"><button id="releasePrev" class="btn btn-secondary" type="button"></button><button id="releaseNext" class="btn btn-secondary" type="button"></button></div>
 <section id="releasedDetail" hidden><div class="section-divider"></div><div id="releasedDetails"></div><button id="cancelRelease" class="btn btn-secondary" type="button"></button>
-<section id="executionPanel" hidden><div class="section-divider"></div><h3 id="executionHeading"></h3><p id="executionNote" class="section-note"></p><button id="refreshExecution" class="btn btn-secondary" type="button"></button><p id="executionStatus" role="status" class="section-note"></p><div id="executionSummary"></div><div id="executionRoutes" class="history-list"></div><details id="executionHistory" hidden><summary id="executionHistoryHeading"></summary><div id="executionEvents"></div></details></section>
+<section id="executionPanel" hidden><div class="section-divider"></div><h3 id="executionHeading"></h3><p id="executionNote" class="section-note"></p><button id="refreshExecution" class="btn btn-secondary" type="button"></button> <label><input type="checkbox" id="liveExecution"> <span id="liveExecutionLabel"></span></label><p id="executionStatus" role="status" class="section-note"></p><div id="executionSummary"></div><section id="executionExceptions" hidden><h4 id="executionExceptionsHeading"></h4><div id="executionExceptionList"></div></section><div id="executionRoutes" class="history-list"></div><details id="executionHistory" hidden><summary id="executionHistoryHeading"></summary><div id="executionEvents"></div></details></section>
 <section id="assignmentPanel" hidden><div class="section-divider"></div><h3 id="assignmentHeading"></h3><p id="assignmentNote" class="section-note"></p><div id="assignmentList" class="history-list"></div><div id="assignmentForm" hidden><label class="form-label" id="assignmentVehicleLabel" for="assignmentVehicle"></label><select id="assignmentVehicle" class="field"></select><label class="form-label" id="assignmentDriverLabel" for="assignmentDriver"></label><select id="assignmentDriver" class="field"></select><button id="assignDriver" class="btn btn-primary" type="button"></button></div><button id="refreshAssignments" class="btn btn-secondary" type="button"></button></section></section>
 </dialog>
 <dialog id="historyDialog" class="rp-dialog" aria-labelledby="historyHeading"><div class="dialog-head"><h2 id="historyHeading" data-i18n="recentPlans">Verlauf / Letzte Pläne</h2><button id="closeHistory" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><label id="historySearchLabel" class="form-label" for="historySearch">Suchen</label><input id="historySearch" class="field"><div id="recentRunsList" class="history-list"></div></dialog>
@@ -1179,7 +1179,7 @@ function renderReleaseDetail(){
  if(releaseDetail.break_reviewed)target.append(companyText('p',rw('reviewed')));
  const body=document.createElement('div');target.append(body);renderReleaseSnapshot(body,releaseDetail.snapshot);
 }
-function viewRelease(id){releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(id));renderReleaseDetail();await loadAssignments();releaseMessage('')})}
+function viewRelease(id){releaseAction(async()=>{$('liveExecution').checked=false;releaseDetail=await releaseRequest('/'+encodeURIComponent(id));renderReleaseDetail();await loadAssignments();releaseMessage('')})}
 $('cancelRelease').onclick=()=>{
  const item=releaseDetail;if(!item||!releaseWriter()||item.status!=='released'||!confirm(rw('cancelConfirm')))return;
  releaseAction(async()=>{releaseDetail=await releaseRequest('/'+encodeURIComponent(item.id)+'/cancel',releasePost({revision:item.revision}));renderReleaseDetail();await loadAssignments();releaseMessage('cancelSuccess');await fetchReleaseList()},true);
@@ -1288,31 +1288,67 @@ function unassignDriver(item){
 }
 
 const executionWords={
- en:{title:'Reported delivery progress',note:'Driver-reported outcomes, not live GPS or verified proof of delivery. Resolved includes delivered, failed and skipped. Refresh for the latest server state.',refresh:'Refresh progress',unavailable:'Progress unavailable. Refresh to retry.',resolved:'Resolved',pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',history:'Event history',none:'No delivery reports yet.',checked:'Last checked',cancelled:'Cancelled dispatch — historical reports',all:'All stops resolved; review exceptions separately.',released:'Released'},
- de:{title:'Gemeldeter Lieferfortschritt',note:'Fahrermeldungen, keine Live-GPS-Daten oder geprüften Zustellnachweise. Bearbeitet umfasst zugestellt, fehlgeschlagen und übersprungen. Für aktuellen Serverstand aktualisieren.',refresh:'Fortschritt aktualisieren',unavailable:'Fortschritt nicht verfügbar. Erneut aktualisieren.',resolved:'Bearbeitet',pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',history:'Meldungsverlauf',none:'Noch keine Liefermeldungen.',checked:'Zuletzt geprüft',cancelled:'Stornierte Freigabe — historische Meldungen',all:'Alle Stopps bearbeitet; Ausnahmen separat prüfen.',released:'Freigegeben'}
+ en:{title:'Reported delivery progress',note:'Driver-reported outcomes, not live GPS or verified proof of delivery. Resolved includes delivered, failed and skipped. Refresh manually or enable live refresh while viewing this dispatch.',live:'Live refresh (15 seconds)',exceptions:'Delivery exceptions',noExceptions:'No failed or skipped stops reported.',refresh:'Refresh progress',unavailable:'Progress unavailable. Refresh to retry.',resolved:'Resolved',pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',history:'Event history',none:'No delivery reports yet.',checked:'Last checked',cancelled:'Cancelled dispatch — historical reports',all:'All stops resolved; review exceptions separately.',released:'Released'},
+ de:{title:'Gemeldeter Lieferfortschritt',note:'Fahrermeldungen, keine Live-GPS-Daten oder geprüften Zustellnachweise. Bearbeitet umfasst zugestellt, fehlgeschlagen und übersprungen. Manuell aktualisieren oder Live-Aktualisierung für diese Freigabe einschalten.',live:'Live-Aktualisierung (15 Sekunden)',exceptions:'Lieferausnahmen',noExceptions:'Keine fehlgeschlagenen oder übersprungenen Stopps gemeldet.',refresh:'Fortschritt aktualisieren',unavailable:'Fortschritt nicht verfügbar. Erneut aktualisieren.',resolved:'Bearbeitet',pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',history:'Meldungsverlauf',none:'Noch keine Liefermeldungen.',checked:'Zuletzt geprüft',cancelled:'Stornierte Freigabe — historische Meldungen',all:'Alle Stopps bearbeitet; Ausnahmen separat prüfen.',released:'Freigegeben'}
 };
 const executionStates=['pending','arrived','delivered','failed','skipped'];
-let executionData=null,executionChecked=null,executionError=false;
+let executionData=null,executionChecked=null,executionError=false,executionEpoch=0,executionPolling=false;
+ // BEGIN live execution policy
+ function shouldPollExecution(state){
+  return state.enabled&&state.open&&state.visible&&state.authenticated&&state.released&&state.current&&!state.busy&&!state.polling&&!state.error;
+ }
+ function executionExceptions(data){
+  return data.routes.flatMap(route=>route.stops.filter(stop=>stop.status==='failed'||stop.status==='skipped')
+   .map(stop=>({...stop,vehicle_id:route.vehicle_id})));
+ }
+ // END live execution policy
 function ew(k){return executionWords[lang][k]||k}
-function resetExecution(){executionData=null;executionChecked=null;executionError=false;renderExecution()}
+function resetExecution(){executionEpoch++;executionData=null;executionChecked=null;executionError=false;renderExecution()}
+ function liveExecutionEligible(){
+  return shouldPollExecution({enabled:$('liveExecution').checked,open:$('dispatchDialog').open,
+   visible:!document.hidden,authenticated:workspaceReady&&workspace.authenticated,
+   released:releaseDetail?.status==='released'&&executionData?.dispatch_status==='released',
+   current:!!releaseDetail&&executionData?.dispatch_id===releaseDetail.id,
+   busy:releaseBusy,polling:executionPolling,error:executionError});
+ }
+ async function pollExecution(){
+  if(!liveExecutionEligible())return;
+  const id=releaseDetail.id,epoch=executionEpoch;
+  executionPolling=true;
+  try{
+   const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress',{signal:AbortSignal.timeout(10000)});
+   if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open||!$('liveExecution').checked||document.hidden||releaseBusy)return;
+   if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
+   executionData=response;executionChecked=new Date();
+   if(response.dispatch_status!=='released')$('liveExecution').checked=false;
+   renderExecution();
+  }catch(_){
+   if(epoch===executionEpoch&&releaseDetail?.id===id&&$('dispatchDialog').open&&$('liveExecution').checked&&!document.hidden&&!releaseBusy){
+    executionData=null;executionChecked=null;executionError=true;$('liveExecution').checked=false;renderExecution();
+   }
+  }finally{executionPolling=false}
+ }
 async function loadExecution(){
  resetExecution();if(!releaseDetail||!workspaceReady||!workspace.authenticated)return;
- const id=releaseDetail.id;
+ const id=releaseDetail.id,epoch=executionEpoch;
  try{
-  const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress');
-  if(releaseDetail?.id!==id)return;
+  const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress',{signal:AbortSignal.timeout(10000)});
+  if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open)return;
   if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
   executionData=response;executionChecked=new Date()
- }catch(_){if(releaseDetail?.id===id)executionError=true}
+ }catch(_){if(epoch===executionEpoch&&releaseDetail?.id===id&&$('dispatchDialog').open){executionError=true;$('liveExecution').checked=false}}
  renderExecution();
 }
 function executionCounts(counts){return executionStates.map(s=>ew(s)+': '+counts[s]).join(' · ')}
 function executionStamp(value){return new Date(value).toISOString().replace('T',' ').replace('Z',' UTC')}
 function renderExecution(){
- for(const [id,key] of Object.entries({executionHeading:'title',executionNote:'note',refreshExecution:'refresh',executionHistoryHeading:'history'}))$(id).textContent=ew(key);
+ for(const [id,key] of Object.entries({executionHeading:'title',executionNote:'note',refreshExecution:'refresh',executionHistoryHeading:'history',liveExecutionLabel:'live',executionExceptionsHeading:'exceptions'}))$(id).textContent=ew(key);
  const visible=workspaceReady&&workspace.authenticated&&!!releaseDetail;$('executionPanel').hidden=!visible;$('refreshExecution').disabled=releaseBusy;
- const summary=$('executionSummary'),routes=$('executionRoutes'),events=$('executionEvents');
- summary.replaceChildren();routes.replaceChildren();events.replaceChildren();$('executionHistory').hidden=true;
+ const summary=$('executionSummary'),routes=$('executionRoutes'),events=$('executionEvents'),exceptions=$('executionExceptionList');
+ const expanded=new Set(Array.from(routes.querySelectorAll('details[open]'),row=>row.dataset.executionVehicle));
+ summary.replaceChildren();routes.replaceChildren();events.replaceChildren();exceptions.replaceChildren();$('executionHistory').hidden=true;$('executionExceptions').hidden=true;
+ $('liveExecution').disabled=releaseBusy||!visible||releaseDetail?.status!=='released'||executionData?.dispatch_status!=='released'||executionData?.dispatch_id!==releaseDetail?.id;
+ if(!visible||releaseDetail?.status!=='released'||(executionData&&executionData.dispatch_status!=='released'))$('liveExecution').checked=false;
  $('executionStatus').textContent='';
  if(!visible||releaseBusy)return;
  const data=executionData?.dispatch_id===releaseDetail.id?executionData:null;
@@ -1323,8 +1359,15 @@ function renderExecution(){
  const bar=document.createElement('progress');bar.max=Math.max(1,data.total);bar.value=data.resolved;bar.setAttribute('aria-label',ew('resolved'));summary.append(bar);
  for(const state of executionStates){const line=companyText('p',ew(state)+': '+data.counts[state]);line.dataset.executionCount=state;summary.append(line)}
  if(data.all_resolved)summary.append(companyText('p',ew('all')));
+ $('executionExceptions').hidden=false;
+ const exceptionRows=executionExceptions(data);
+ if(!exceptionRows.length)exceptions.append(companyText('p',ew('noExceptions')));
+ for(const stop of exceptionRows){
+  const row=companyText('p',stop.vehicle_id+' · #'+stop.sequence+' · '+stop.order_id+' · '+ew(stop.status)+(stop.reason?' · '+ew(stop.reason):'')+(stop.recorded_at?' · '+executionStamp(stop.recorded_at):''));
+  row.dataset.executionException=stop.status;exceptions.append(row);
+ }
  for(const route of data.routes){
-  const row=document.createElement('details');row.className='history-card';row.dataset.executionVehicle=route.vehicle_id;
+  const row=document.createElement('details');row.className='history-card';row.dataset.executionVehicle=route.vehicle_id;row.open=expanded.has(route.vehicle_id);
   row.append(companyText('summary',route.vehicle_id+' · '+ew('resolved')+': '+route.resolved+' / '+route.total),companyText('p',executionCounts(route.counts)));
   const list=document.createElement('ol');for(const stop of route.stops){const label=stop.order_id+' · '+ew(stop.status)+(stop.reason?' · '+ew(stop.reason):'')+(stop.recorded_at?' · '+executionStamp(stop.recorded_at):'');list.append(companyText('li',label))}row.append(list);routes.append(row)
  }
@@ -1333,7 +1376,9 @@ function renderExecution(){
  for(const event of data.events){const row=companyText('p',event.vehicle_id+' · '+event.order_id+' · '+ew(event.status)+(event.reason?' · '+ew(event.reason):'')+' · '+executionStamp(event.recorded_at));row.dataset.executionEvent=event.id;events.append(row)}
 }
 $('refreshExecution').onclick=()=>releaseAction(loadExecution);
-$('dispatchDialog').addEventListener('close',resetExecution);
+$('liveExecution').onchange=()=>{executionEpoch++;if($('liveExecution').checked)pollExecution()};
+ $('dispatchDialog').addEventListener('close',()=>{$('liveExecution').checked=false;resetExecution()});
+ setInterval(pollExecution,15000);
 
 translate();bootWorkspace();
 </script>
