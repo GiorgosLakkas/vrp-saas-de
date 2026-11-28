@@ -52,8 +52,11 @@ def test_sqlite_backup_and_restore_preserve_tenant_data(local,monkeypatch):
     account=auth.create_account(org,"Dispatcher","dispatcher")
     _,token=auth.issue_key(account)
     item=db.add_profile("Private",{},[],{},organization_id=org)
+    from test_execution import seed_recovery_dispatch, advance_recovery_source, verify_recovery_dispatch
+    fixture=seed_recovery_dispatch(org)
     archive=local/"backup.sqlite"
     backup.backup(archive)
+    advance_recovery_source(fixture)
     assert archive.stat().st_mode & 0o777 == 0o600
     with pytest.raises(FileExistsError):
         backup.backup(archive)
@@ -65,6 +68,8 @@ def test_sqlite_backup_and_restore_preserve_tenant_data(local,monkeypatch):
     assert db.list_profiles(org)==[item]
     assert db.list_profiles()==[]
     assert auth.authenticate(token).organization_id==org
+    verify_recovery_dispatch(fixture)
+    assert auth.authenticate(token) is None
 
 
 def test_corrupt_and_missing_sqlite_rejected(local):
