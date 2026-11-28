@@ -246,9 +246,24 @@ def main(base='http://localhost:8000', *, test_tls=False):
         expect(second_stop.locator(".stop-state")).to_have_text("Pending")
         second_stop.locator("[data-report-status]").select_option("failed")
         second_stop.locator("[data-report-reason]").select_option("customer_closed")
+        # Commit the report on the real server but replace its acknowledgement.
+        # The next read must discover the committed terminal outcome, not resend it.
+        committed=[]
+        def lose_ack(route):
+            response=route.fetch()
+            committed.append(response.status)
+            route.fulfill(status=503,content_type="application/json",body='{"detail":"test acknowledgement lost"}')
+        driver_page.route(event_url,lose_ack,times=1)
         driver_page.once("dialog",lambda dialog:dialog.accept())
         second_stop.locator("[data-report-submit]").click()
+        expect(driver_page.locator("#reportNotice")).to_be_visible()
+        expect(driver_page.locator("#manifest")).to_be_hidden()
+        assert committed==[201]
+        driver_page.locator("#routes [data-assignment]").first.click()
+        expect(driver_page.locator("#manifest")).to_be_visible()
+        expect(driver_page.locator("#reportNotice")).to_be_hidden()
         expect(second_stop.locator(".stop-state")).to_have_text("Failed")
+        expect(second_stop.locator("[data-report-submit]")).to_have_count(0)
         expect(second_stop).to_contain_text("Customer closed")
         expect(driver_page.locator("#manifestProgress")).to_contain_text("Resolved: 2 / 2")
         page.locator("#refreshExecution").click()

@@ -75,7 +75,10 @@ the affected route is reopened and its server state is fetched. No automatic
 resubmission or offline queue. The warning is in memory, not persistent across
 reloads/sign-out; always check the server state before retrying on any device.
 A lost response after commit is reconciled by current stop state/version.
-If access was revoked, contact dispatch; no unauthorized retry.
+If the affected assignment is unavailable, the driver can explicitly check
+it on the server; only a 404 permits acknowledgement that dispatch has been
+contacted before clearing the in-memory warning. This is self-attestation,
+not proof of reconciliation or authorization to modify the old assignment.
 
 Company dispatch detail now shows reported counts, a resolved progress bar,
 per-vehicle current states and read-only event history including exception

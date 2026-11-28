@@ -781,3 +781,54 @@ def test_execution_cross_backend(backend,tmp_path):
     assert privacy.inspect(owner)["row_counts"]["delivery_events"]==0
     platform_admin.set_active(owner,False,operator_label="test")
     assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["drivers"]==1
+
+
+@pytest.mark.parametrize("cutoff",["cancel","unassign","rotate","suspend"])
+def test_execution_write_race_cross_backend(backend,cutoff):
+    from threading import Barrier
+    from fastapi import HTTPException
+    from app.api.dispatch import DispatchRelease
+    from app.api.drivers import DeliveryEvent
+    from app.services import auth,dispatch,drivers,execution,platform_admin
+    from test_dispatch import seed
+    owner=auth.create_organization("Execution race")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(actor,"Driver")
+    digest=auth.digest(drivers.issue_credential(actor,driver["id"],1)["token"])
+    command,_,_=seed(owner)
+    release=dispatch.release(actor,DispatchRelease.model_validate(command))
+    assignment=drivers.assign(actor,release["id"],"V1",driver["id"],1)
+    body=DeliveryEvent(stop_sequence=1,expected_version=0,status="delivered",
+                       request_key="race-event-key-0001")
+    barrier=Barrier(2)
+    def report():
+        barrier.wait(timeout=10)
+        try:
+            return execution.report(digest,assignment["id"],body)["status"]
+        except HTTPException as exc:
+            assert exc.status_code in (401,403,404)
+            return "blocked"
+    def revoke():
+        barrier.wait(timeout=10)
+        if cutoff=="cancel":
+            dispatch.cancel(actor,release["id"],1)
+        elif cutoff=="unassign":
+            drivers.unassign(actor,release["id"],assignment["id"])
+        elif cutoff=="rotate":
+            drivers.issue_credential(actor,driver["id"],1)
+        else:
+            platform_admin.set_active(owner,False,operator_label="race-test")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first=pool.submit(report)
+        second=pool.submit(revoke)
+        outcome=first.result(timeout=20)
+        second.result(timeout=20)
+    if cutoff=="suspend":
+        platform_admin.set_active(owner,True,operator_label="race-test")
+    overview=execution.company_progress(actor,release["id"])
+    assert overview["counts"]["delivered"]==int(outcome=="delivered")
+    assert len(overview["events"])==int(outcome=="delivered")
+    with pytest.raises(HTTPException) as exc:
+        execution.report(digest,assignment["id"],body)
+    assert exc.value.status_code in (401,403,404)
+    assert execution.company_progress(actor,release["id"])==overview

@@ -30,8 +30,11 @@ def test_native_postgres_backup_and_restore(monkeypatch,tmp_path):
             account=auth.create_account(org,"Dispatcher","dispatcher")
             _,token=auth.issue_key(account)
             profile=db.add_profile("Synthetic profile",{},[],{},organization_id=org)
+            from test_execution import seed_recovery_dispatch, advance_recovery_source, verify_recovery_dispatch
+            fixture=seed_recovery_dispatch(org)
             archive=tmp_path/"backup.dump"
             backup.backup(archive)
+            advance_recovery_source(fixture)
             assert archive.stat().st_mode & 0o777 == 0o600
             with pytest.raises(RuntimeError):
                 backup.restore_postgres(archive,at(names[0]))
@@ -42,6 +45,8 @@ def test_native_postgres_backup_and_restore(monkeypatch,tmp_path):
             assert db.list_profiles(org)==[profile]
             assert db.list_profiles()==[]
             assert auth.authenticate(token).organization_id==org
+            verify_recovery_dispatch(fixture)
+            assert auth.authenticate(token) is None
             with storage.connect() as conn:
                 assert conn.execute("SELECT MAX(version) AS v FROM routepilot_schema_migrations").fetchone()["v"]==storage.SCHEMA_VERSION
         finally:

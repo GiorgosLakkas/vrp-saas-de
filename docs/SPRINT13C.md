@@ -63,7 +63,10 @@ plans and optimization history before switching traffic. Restored credential
 digests and sessions may resurrect previously revoked access; revoke/rotate
 credentials and invalidate restored sessions according to incident policy.
 Restored pending jobs may replay when a durable supervisor starts: inspect
-and cancel stale jobs before enabling processing. Never run two supervisors
+and cancel stale jobs before enabling processing. For driver execution,
+follow the isolated recovery and reconciliation gate in [Sprint 16E](SPRINT16E.md)
+before restoring network access. A restored terminal report is not evidence
+that all post-backup outcomes were recovered. Never run two supervisors
 against the same live DB. Never test recovery against the live customer DB.
 
 ## Release preflight
