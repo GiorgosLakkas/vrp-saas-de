@@ -138,5 +138,5 @@ def report_delivery(assignment_id:str,body:DeliveryEvent,digest=Depends(drivers.
 
 
 @management_router.get("/dispatches/{dispatch_id}/progress")
-def dispatch_progress(dispatch_id:str,actor:Principal=Depends(principal)):
-    return execution.company_progress(actor,dispatch_id)
+def dispatch_progress(dispatch_id:str,include_timing:bool=False,actor:Principal=Depends(principal)):
+    return execution.company_progress(actor,dispatch_id,include_timing=include_timing)

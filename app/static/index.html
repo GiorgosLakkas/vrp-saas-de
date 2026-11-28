@@ -1288,8 +1288,8 @@ function unassignDriver(item){
 }
 
 const executionWords={
- en:{title:'Reported delivery progress',note:'Driver-reported outcomes, not live GPS or verified proof of delivery. Resolved includes delivered, failed and skipped. Refresh manually or enable live refresh while viewing this dispatch.',live:'Live refresh (15 seconds)',exceptions:'Delivery exceptions',noExceptions:'No failed or skipped stops reported.',refresh:'Refresh progress',unavailable:'Progress unavailable. Refresh to retry.',resolved:'Resolved',pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',history:'Event history',none:'No delivery reports yet.',checked:'Last checked',cancelled:'Cancelled dispatch — historical reports',all:'All stops resolved; review exceptions separately.',released:'Released'},
- de:{title:'Gemeldeter Lieferfortschritt',note:'Fahrermeldungen, keine Live-GPS-Daten oder geprüften Zustellnachweise. Bearbeitet umfasst zugestellt, fehlgeschlagen und übersprungen. Manuell aktualisieren oder Live-Aktualisierung für diese Freigabe einschalten.',live:'Live-Aktualisierung (15 Sekunden)',exceptions:'Lieferausnahmen',noExceptions:'Keine fehlgeschlagenen oder übersprungenen Stopps gemeldet.',refresh:'Fortschritt aktualisieren',unavailable:'Fortschritt nicht verfügbar. Erneut aktualisieren.',resolved:'Bearbeitet',pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',history:'Meldungsverlauf',none:'Noch keine Liefermeldungen.',checked:'Zuletzt geprüft',cancelled:'Stornierte Freigabe — historische Meldungen',all:'Alle Stopps bearbeitet; Ausnahmen separat prüfen.',released:'Freigegeben'}
+ en:{title:'Reported delivery progress',note:'Driver-reported outcomes, not live GPS or verified proof of delivery. Resolved includes delivered, failed and skipped. Refresh manually or enable live refresh while viewing this dispatch.',live:'Live refresh (15 seconds)',exceptions:'Delivery exceptions',noExceptions:'No failed or skipped stops reported.',timingNote:'Times assume Europe/Berlin. ETA uses a recent delivery report and planned travel; not GPS or traffic. Overdue means no arrival report, not verified delay.',planned:'Planned arrival',estimated:'Estimated arrival',overdue:'Arrival report overdue',windowRisk:'Estimated time-window miss',timingUnavailable:'Schedule time unavailable (time zone or ambiguous start).',timingInactive:'Live timing is limited to the delivery date.',refresh:'Refresh progress',unavailable:'Progress unavailable. Refresh to retry.',resolved:'Resolved',pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',history:'Event history',none:'No delivery reports yet.',checked:'Last checked',cancelled:'Cancelled dispatch — historical reports',all:'All stops resolved; review exceptions separately.',released:'Released'},
+ de:{title:'Gemeldeter Lieferfortschritt',note:'Fahrermeldungen, keine Live-GPS-Daten oder geprüften Zustellnachweise. Bearbeitet umfasst zugestellt, fehlgeschlagen und übersprungen. Manuell aktualisieren oder Live-Aktualisierung für diese Freigabe einschalten.',live:'Live-Aktualisierung (15 Sekunden)',exceptions:'Lieferausnahmen',noExceptions:'Keine fehlgeschlagenen oder übersprungenen Stopps gemeldet.',timingNote:'Zeiten für Europe/Berlin. ETA basiert auf einer aktuellen Zustellmeldung und geplanter Fahrzeit, nicht GPS oder Verkehr. Überfällig bedeutet fehlende Ankunftsmeldung, keine bestätigte Verspätung.',planned:'Geplante Ankunft',estimated:'Geschätzte Ankunft',overdue:'Ankunftsmeldung überfällig',windowRisk:'Geschätzte Zeitfensterüberschreitung',timingUnavailable:'Planzeit nicht verfügbar (Zeitzone oder mehrdeutiger Beginn).',timingInactive:'Live-Zeiten nur am Liefertag.',refresh:'Fortschritt aktualisieren',unavailable:'Fortschritt nicht verfügbar. Erneut aktualisieren.',resolved:'Bearbeitet',pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',history:'Meldungsverlauf',none:'Noch keine Liefermeldungen.',checked:'Zuletzt geprüft',cancelled:'Stornierte Freigabe — historische Meldungen',all:'Alle Stopps bearbeitet; Ausnahmen separat prüfen.',released:'Freigegeben'}
 };
 const executionStates=['pending','arrived','delivered','failed','skipped'];
 let executionData=null,executionChecked=null,executionError=false,executionEpoch=0,executionPolling=false;
@@ -1316,7 +1316,7 @@ function resetExecution(){executionEpoch++;executionData=null;executionChecked=n
   const id=releaseDetail.id,epoch=executionEpoch;
   executionPolling=true;
   try{
-   const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress',{signal:AbortSignal.timeout(10000)});
+   const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true',{signal:AbortSignal.timeout(10000)});
    if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open||!$('liveExecution').checked||document.hidden||releaseBusy)return;
    if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
    executionData=response;executionChecked=new Date();
@@ -1332,7 +1332,7 @@ async function loadExecution(){
  resetExecution();if(!releaseDetail||!workspaceReady||!workspace.authenticated)return;
  const id=releaseDetail.id,epoch=executionEpoch;
  try{
-  const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress',{signal:AbortSignal.timeout(10000)});
+  const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true',{signal:AbortSignal.timeout(10000)});
   if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open)return;
   if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
   executionData=response;executionChecked=new Date()
@@ -1341,6 +1341,15 @@ async function loadExecution(){
 }
 function executionCounts(counts){return executionStates.map(s=>ew(s)+': '+counts[s]).join(' · ')}
 function executionStamp(value){return new Date(value).toISOString().replace('T',' ').replace('Z',' UTC')}
+function executionLocalStamp(value){return value.replace('T',' ')}
+ function timingLabel(item){
+  if(!item)return '';
+  const fields=[ew('planned')+': '+executionLocalStamp(item.planned_arrival)];
+  if(item.estimated_arrival)fields.push(ew('estimated')+': '+executionLocalStamp(item.estimated_arrival));
+  if(item.unreported_overdue)fields.push(ew('overdue'));
+  if(item.estimated_window_miss)fields.push(ew('windowRisk'));
+  return ' · '+fields.join(' · ');
+ }
 function renderExecution(){
  for(const [id,key] of Object.entries({executionHeading:'title',executionNote:'note',refreshExecution:'refresh',executionHistoryHeading:'history',liveExecutionLabel:'live',executionExceptionsHeading:'exceptions'}))$(id).textContent=ew(key);
  const visible=workspaceReady&&workspace.authenticated&&!!releaseDetail;$('executionPanel').hidden=!visible;$('refreshExecution').disabled=releaseBusy;
@@ -1359,6 +1368,7 @@ function renderExecution(){
  const bar=document.createElement('progress');bar.max=Math.max(1,data.total);bar.value=data.resolved;bar.setAttribute('aria-label',ew('resolved'));summary.append(bar);
  for(const state of executionStates){const line=companyText('p',ew(state)+': '+data.counts[state]);line.dataset.executionCount=state;summary.append(line)}
  if(data.all_resolved)summary.append(companyText('p',ew('all')));
+ if(data.routes.some(route=>route.timing))summary.append(companyText('p',ew('timingNote')));
  $('executionExceptions').hidden=false;
  const exceptionRows=executionExceptions(data);
  if(!exceptionRows.length)exceptions.append(companyText('p',ew('noExceptions')));
@@ -1369,7 +1379,10 @@ function renderExecution(){
  for(const route of data.routes){
   const row=document.createElement('details');row.className='history-card';row.dataset.executionVehicle=route.vehicle_id;row.open=expanded.has(route.vehicle_id);
   row.append(companyText('summary',route.vehicle_id+' · '+ew('resolved')+': '+route.resolved+' / '+route.total),companyText('p',executionCounts(route.counts)));
-  const list=document.createElement('ol');for(const stop of route.stops){const label=stop.order_id+' · '+ew(stop.status)+(stop.reason?' · '+ew(stop.reason):'')+(stop.recorded_at?' · '+executionStamp(stop.recorded_at):'');list.append(companyText('li',label))}row.append(list);routes.append(row)
+  if(route.timing&&!route.timing.available)row.append(companyText('p',ew('timingUnavailable')));
+  if(route.timing?.available&&!route.timing.live)row.append(companyText('p',ew('timingInactive')));
+  const timingBySequence=new Map((route.timing?.stops||[]).map(item=>[item.sequence,item]));
+  const list=document.createElement('ol');for(const stop of route.stops){const label=stop.order_id+' · '+ew(stop.status)+(stop.reason?' · '+ew(stop.reason):'')+(stop.recorded_at?' · '+executionStamp(stop.recorded_at):'')+timingLabel(timingBySequence.get(stop.sequence));list.append(companyText('li',label))}row.append(list);routes.append(row)
  }
  $('executionHistory').hidden=false;
  if(!data.events.length)events.append(companyText('p',ew('none')));
