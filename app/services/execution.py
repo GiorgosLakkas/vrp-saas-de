@@ -4,11 +4,12 @@ A stop's state belongs to the released vehicle route, not to its current
 assignment. Events retain the reporting assignment for attribution.
 """
 import json
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.services import dispatch, drivers, lifecycle, storage
+from app.services import dispatch, drivers, lifecycle, storage, execution_timing
 
 STATUSES=("pending","arrived","delivered","failed","skipped")
 TERMINAL=frozenset(("delivered","failed","skipped"))
@@ -114,17 +115,23 @@ def report(access,assignment_id,body):
                                  (event_id,owner)).fetchone())
 
 
-def company_progress(actor,dispatch_id):
+def company_progress(actor,dispatch_id,include_timing=False):
     owner=dispatch._tenant(actor)
     with storage.connect() as db:
         drivers._read_transaction(db)
         release=dispatch._find(db,owner,dispatch_id)
-        routes=json.loads(release["snapshot_json"])["response"]["routes"]
+        snapshot=json.loads(release["snapshot_json"])
+        routes=snapshot["response"]["routes"]
         events=_events(db,owner,dispatch_id)
         by_vehicle={}
         for event in events:
             by_vehicle.setdefault(event["vehicle_id"],[]).append(event)
         progress=[_progress(route,by_vehicle.get(route["vehicle_id"],[])) for route in routes]
+        if include_timing:
+            now=datetime.now(timezone.utc)
+            orders={order["id"]:order for order in snapshot["request"]["orders"]}
+            for route, item in zip(routes,progress):
+                item["timing"]=execution_timing.route_timing(release,route,item,orders,now)
         counts={status:sum(route["counts"][status] for route in progress) for status in STATUSES}
         total=sum(counts.values())
         resolved=sum(counts[state] for state in TERMINAL)
