@@ -832,3 +832,44 @@ def test_execution_write_race_cross_backend(backend,cutoff):
         execution.report(digest,assignment["id"],body)
     assert exc.value.status_code in (401,403,404)
     assert execution.company_progress(actor,release["id"])==overview
+
+
+def test_exception_decisions_cross_backend(backend,tmp_path):
+    import json
+    from fastapi import HTTPException
+    from app.api.dispatch import DispatchRelease
+    from app.api.drivers import DeliveryEvent
+    from app.services import auth,dispatch,drivers,execution,exception_review,data_lifecycle as privacy,platform_admin
+    from test_dispatch import seed
+    owner=auth.create_organization("Exception company")
+    admin=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(admin,"Driver")
+    digest=auth.digest(drivers.issue_credential(admin,driver["id"],7)["token"])
+    command,_,_=seed(owner)
+    release=dispatch.release(admin,DispatchRelease.model_validate(command))
+    assignment=drivers.assign(admin,release["id"],"V1",driver["id"],1)
+    event=execution.report(digest,assignment["id"],DeliveryEvent(
+        stop_sequence=1,expected_version=0,status="failed",reason="other",request_key="exception-event-001"))
+    def decide(action):
+        try:
+            return exception_review.record(admin,release["id"],event["id"],action)
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(decide,["retry_planned","closed_no_retry"]))
+    assert sum(item is None for item in results)==1
+    winner=next(item for item in results if item is not None)
+    assert decide(winner["action"])==winner
+    assert execution.company_progress(admin,release["id"],include_decisions=True)["exception_decisions"]==[winner]
+    path=tmp_path/"exception-export.json"
+    privacy.export_company(owner,path)
+    assert json.loads(path.read_text())["delivery_exception_decisions"]==[winner]
+    assert privacy.inspect(owner)["row_counts"]["delivery_exception_decisions"]==1
+    dispatch.cancel(admin,release["id"],1)
+    with storage.connect() as conn:
+        conn.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    assert privacy.inspect(owner)["row_counts"]["delivery_exception_decisions"]==0
+    platform_admin.set_active(owner,False,operator_label="test")
+    assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["drivers"]==1

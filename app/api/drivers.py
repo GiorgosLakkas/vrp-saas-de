@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.services import drivers, auth, execution
+from app.services import drivers, auth, execution, exception_review
 from app.services.auth import Principal, principal
 
 management_router=APIRouter(prefix="/api/v1",tags=["driver management"],dependencies=[Depends(principal)])
@@ -138,5 +138,17 @@ def report_delivery(assignment_id:str,body:DeliveryEvent,digest=Depends(drivers.
 
 
 @management_router.get("/dispatches/{dispatch_id}/progress")
-def dispatch_progress(dispatch_id:str,include_timing:bool=False,actor:Principal=Depends(principal)):
-    return execution.company_progress(actor,dispatch_id,include_timing=include_timing)
+def dispatch_progress(dispatch_id:str,include_timing:bool=False,include_decisions:bool=False,
+                      actor:Principal=Depends(principal)):
+    return execution.company_progress(actor,dispatch_id,include_timing=include_timing,
+                                      include_decisions=include_decisions)
+
+
+class ExceptionDecision(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    action:Literal["retry_planned","customer_contact_required","closed_no_retry"]
+
+
+@management_router.post("/dispatches/{dispatch_id}/exceptions/{event_id}/decision",status_code=201)
+def decide_exception(dispatch_id:str,event_id:str,body:ExceptionDecision,actor:Principal=Depends(principal)):
+    return exception_review.record(actor,dispatch_id,event_id,body.action)
