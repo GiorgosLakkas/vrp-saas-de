@@ -273,6 +273,22 @@ def main(base='http://localhost:8000', *, test_tls=False):
         page.locator("#executionHistoryHeading").click()
         expect(page.locator("#executionEvents [data-execution-event]")).to_have_count(3)
         expect(page.locator("#executionEvents")).to_contain_text("Customer closed")
+        expect(page.locator("#executionExceptionList")).to_contain_text("Customer closed")
+        expect(page.locator("#executionExceptionList")).to_contain_text("Needs decision")
+        expect(page.locator("#executionRoutes")).to_contain_text("Planned arrival")
+        # All stops are terminal: no recovery preview can be requested.
+        expect(page.locator("#executionRoutes").get_by_role("button",name="Preview pending route from depot")).to_have_count(0)
+        # GPS is disabled by default and its absence never prevents delivery reporting.
+        expect(driver_page.locator("#locationPanel")).to_be_hidden()
+        expect(page.locator("#executionLocations")).to_be_hidden()
+        # Persist an exception decision via the actual company browser session.
+        page.once("dialog",lambda dialog:dialog.accept())
+        page.locator("#executionExceptionList").get_by_role("button",name="Retry planned",exact=True).click()
+        expect(page.locator("#executionExceptionList")).to_contain_text("Recorded decision: Retry planned")
+        expect(page.locator("[data-execution-count=failed]")).to_have_text("Failed: 1")
+        expect(page.locator("#executionExceptionList").get_by_role("button")).to_have_count(0)
+        page.locator("#refreshExecution").click()
+        expect(page.locator("#executionExceptionList")).to_contain_text("Recorded decision: Retry planned")
         # The route stays readable while a dispatcher cancels it; refresh
         # must remove all private manifest fields and navigation links.
         page.once("dialog",lambda dialog:dialog.accept())
@@ -281,6 +297,8 @@ def main(base='http://localhost:8000', *, test_tls=False):
         expect(page.locator("#releasedDetails")).to_contain_text("Cancelled")
         expect(page.locator("#executionResolved")).to_have_text("Resolved: 2 / 2")
         expect(page.locator("#executionSummary")).to_contain_text("Cancelled dispatch")
+        expect(page.locator("#executionExceptionList")).to_contain_text("Recorded decision: Retry planned")
+        expect(page.locator("#liveExecution")).to_be_disabled()
         driver_page.locator("#refresh").click()
         expect(driver_page.locator("#routes")).to_have_text("No active assigned routes.")
         expect(driver_page.locator("#manifest")).to_be_hidden()

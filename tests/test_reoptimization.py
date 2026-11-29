@@ -83,3 +83,44 @@ def test_preview_api_stale_and_permissions(workspace,monkeypatch):
     monkeypatch.setattr(endpoint_module,"_optimize",changed)
     assert client.post(path,json=payload,headers=ha).status_code==409
     assert client.post(path,json=payload,headers=ha).status_code==409
+
+
+def test_positive_recovery_uses_real_solver_and_quota(workspace,monkeypatch):
+    """Real solver/scheduling/eligibility with synthetic asymmetric road fixtures."""
+    import numpy as np
+    from app.api import routes
+    from app.main import app
+    from app.services.osrm import MatrixResult
+
+    client,ha,_,_,_,_,_,release,_,url,_=setup_release(workspace)
+    monkeypatch.setattr(reoptimization,"clock",now)
+    monkeypatch.setenv("ROUTEPILOT_WORKER_MODE","thread")
+    calls=[]
+    async def matrices(coords,base_url):
+        calls.append(list(coords))
+        assert len(coords)==2
+        return MatrixResult(np.array([[0.,120.],[180.,0.]]),
+                            np.array([[0.,1000.],[1600.,0.]]),"osrm")
+    async def geometry(coords,base_url):
+        return [list(point) for point in coords],"osrm"
+    monkeypatch.setattr(routes,"fetch_route_geometry_ex",geometry)
+    monkeypatch.setitem(app.dependency_overrides,routes.get_matrix_provider,lambda:matrices)
+    monkeypatch.setitem(app.dependency_overrides,routes.get_osrm_base_url,lambda:"http://fixture.invalid")
+    history=client.get("/api/v1/runs",headers=ha).json()
+    initial=client.get("/api/v1/subscription",headers=ha).json()
+    progress=client.get(url+"/progress",headers=ha).json()
+    response=client.post(url+"/reoptimization-preview",headers=ha,json=body().model_dump())
+    assert response.status_code==200,response.text
+    preview=response.json()
+    assert preview["candidate_found"],preview
+    assert preview["advisory_only"] and preview["matrix_source"]=="osrm"
+    assert preview["candidate"]["stop_ids"]==["A"]
+    assert preview["candidate"]["distance_km"]==pytest.approx(2.6)
+    assert preview["candidate"]["duration_seconds"]==pytest.approx(360)
+    assert preview["candidate"]["stops"][0]["arrival_seconds"]==pytest.approx(2520)
+    assert len(calls)==1
+    assert client.get(url,headers=ha).json()==release
+    assert client.get(url+"/progress",headers=ha).json()==progress
+    assert client.get("/api/v1/runs",headers=ha).json()==history
+    final=client.get("/api/v1/subscription",headers=ha).json()
+    assert final["optimization_attempts"]==initial["optimization_attempts"]+1
