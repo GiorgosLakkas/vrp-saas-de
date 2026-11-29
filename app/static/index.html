@@ -1314,13 +1314,13 @@ function resetExecution(){executionEpoch++;executionData=null;executionChecked=n
  }
  async function pollExecution(){
   if(!liveExecutionEligible())return;
-  const id=releaseDetail.id,epoch=executionEpoch;
+  const id=releaseDetail.id,epoch=executionEpoch,locationRequestClock=performance.now();
   executionPolling=true;
   try{
    const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true&include_decisions=true&include_locations=true',{signal:AbortSignal.timeout(10000)});
    if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open||!$('liveExecution').checked||document.hidden||releaseBusy)return;
    if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
-   executionData=response;executionChecked=new Date();executionLocationClock=performance.now();
+   executionData=response;executionChecked=new Date();executionLocationClock=locationRequestClock;discardExpiredLocationData();
    if(response.dispatch_status!=='released')$('liveExecution').checked=false;
    renderExecution();
   }catch(_){
@@ -1331,12 +1331,12 @@ function resetExecution(){executionEpoch++;executionData=null;executionChecked=n
  }
 async function loadExecution(){
  resetExecution();if(!releaseDetail||!workspaceReady||!workspace.authenticated)return;
- const id=releaseDetail.id,epoch=executionEpoch;
+ const id=releaseDetail.id,epoch=executionEpoch,locationRequestClock=performance.now();
  try{
   const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true&include_decisions=true&include_locations=true',{signal:AbortSignal.timeout(10000)});
   if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open)return;
   if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
-  executionData=response;executionChecked=new Date();executionLocationClock=performance.now()
+  executionData=response;executionChecked=new Date();executionLocationClock=locationRequestClock;discardExpiredLocationData()
  }catch(_){if(epoch===executionEpoch&&releaseDetail?.id===id&&$('dispatchDialog').open){executionError=true;$('liveExecution').checked=false}}
  renderExecution();
 }
@@ -1367,7 +1367,20 @@ const exceptionActions=['retry_planned','customer_contact_required','closed_no_r
    }
   });
  }
+// BEGIN location display retention policy
+function retainedLocationCheckins(points,elapsed,visible){
+ if(!visible||!Array.isArray(points))return [];
+ return points.filter(point=>Number.isFinite(point.expires_in_seconds)&&point.expires_in_seconds>elapsed);
+}
+// END location display retention policy
+function discardExpiredLocationData(){
+ if(Array.isArray(executionData?.location_checkins)){
+  executionData.location_checkins=retainedLocationCheckins(executionData.location_checkins,
+   (performance.now()-executionLocationClock)/1000,!document.hidden&&$('dispatchDialog').open);
+ }
+}
 function renderLocationCheckins(data){
+ discardExpiredLocationData();
  const root=$('executionLocations');root.replaceChildren();root.hidden=true;
  if(!driverManager()||!Array.isArray(data?.location_checkins)||!$('dispatchDialog').open||document.hidden)return;
  root.hidden=false;root.append(companyText('h4',ew('locations')),companyText('p',ew('locationNote')));
@@ -1382,13 +1395,18 @@ function renderLocationCheckins(data){
  if(!count)root.append(companyText('p',ew('locationNone')));
 }
 function expireLocationRows(){
+ discardExpiredLocationData();
  const root=$('executionLocations');
  if(document.hidden||!$('dispatchDialog').open){root.replaceChildren();root.hidden=true;return}
  for(const row of root.querySelectorAll('[data-location-expires]')){
   if(Number(row.dataset.locationExpires)<=performance.now())row.remove();
  }
+ if(!root.hidden&&!root.querySelector('[data-location-expires]')&&root.childElementCount===2)root.append(companyText('p',ew('locationNone')));
 }
-document.addEventListener('visibilitychange',expireLocationRows);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden&&executionPolling&&!releaseBusy)executionEpoch++;
+ expireLocationRows();
+});
 setInterval(expireLocationRows,1000);
 async function previewRecovery(dispatchId,vehicleId){
  if(!driverManager()||releaseBusy||releaseDetail?.id!==dispatchId||executionData?.dispatch_status!=='released')return;

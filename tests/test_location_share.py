@@ -47,3 +47,26 @@ def test_location_checkin_controls(workspace,monkeypatch):
         assert client.get(path,headers=ha).json()["location_checkins"]==[]
     finally:
         location_share.clear()
+
+
+def test_location_removed_from_reads_after_assignment_revocation(workspace,monkeypatch):
+    client,ha,_,_,first,_,_,release,assignment,url,route=setup_release(workspace)
+    owner=auth.authenticate(ha["Authorization"].split()[1]).organization_id
+    monkeypatch.setenv("ROUTEPILOT_LOCATION_PILOT_ORG",owner)
+    monkeypatch.setenv("ROUTEPILOT_PUBLIC_ORIGIN","http://localhost:8000")
+    monkeypatch.setattr(location_share,"operational_date",lambda:release["delivery_date"])
+    origin={"Origin":"http://localhost:8000"}
+    payload={"latitude":48.123,"longitude":11.987,"accuracy_m":20}
+    location_share.clear()
+    try:
+        assert client.post("/api/v1/driver/session/login",headers=origin,json={"token":first}).status_code==200
+        assert client.post(route+"/location",headers=origin,json=payload).status_code==200
+        path=url+"/progress?include_locations=true"
+        assert len(client.get(path,headers=ha).json()["location_checkins"])==1
+        assert client.post(url+"/assignments/"+assignment["id"]+"/revoke",headers=ha).status_code==200
+        assert client.get(path,headers=ha).json()["location_checkins"]==[]
+        assert client.post(route+"/location",headers=origin,json=payload).status_code==404
+        assert client.post(url+"/cancel",headers=ha,json={"revision":1}).status_code==200
+        assert client.get(path,headers=ha).json()["location_checkins"]==[]
+    finally:
+        location_share.clear()
