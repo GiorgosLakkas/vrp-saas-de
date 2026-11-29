@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -319,6 +319,22 @@ def _migrate(db):
         """)
         db.execute("CREATE INDEX delivery_events_owner_idx ON delivery_events(organization_id,dispatch_id,vehicle_id,stop_sequence,version)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (12,))
+    if 13 not in versions:
+        db.execute("CREATE UNIQUE INDEX delivery_events_owner_identity_idx ON delivery_events(organization_id,id)")
+        db.execute("CREATE UNIQUE INDEX accounts_owner_identity_idx ON accounts(organization_id,id)")
+        db.execute("""
+            CREATE TABLE delivery_exception_decisions (
+                event_id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                action TEXT NOT NULL CHECK (action IN ('retry_planned','customer_contact_required','closed_no_retry')),
+                recorded_at TEXT NOT NULL,
+                FOREIGN KEY(organization_id,event_id) REFERENCES delivery_events(organization_id,id) ON DELETE CASCADE,
+                FOREIGN KEY(organization_id,actor_id) REFERENCES accounts(organization_id,id)
+            )
+        """)
+        db.execute("CREATE INDEX exception_decisions_owner_idx ON delivery_exception_decisions(organization_id,event_id)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (13,))
     db.raw.commit()
 
 

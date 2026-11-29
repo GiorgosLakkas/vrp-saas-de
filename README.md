@@ -71,6 +71,7 @@ Docker uses a separate database volume unless explicitly configured.
 - [Sprint 16E: dispatch acceptance and recovery](docs/SPRINT16E.md)
 - [Sprint 17A: live progress and exception review](docs/SPRINT17A.md)
 - [Sprint 17B: advisory delivery timing](docs/SPRINT17B.md)
+- [Sprint 17C: delivery exception decisions](docs/SPRINT17C.md)
 
 Do not use disposable test TLS certificates, test credentials or the
 development Compose defaults for a public deployment. Never commit real
