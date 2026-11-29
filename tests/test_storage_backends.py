@@ -935,3 +935,32 @@ def test_delivery_orders_cross_backend(backend,tmp_path):
     assert privacy.inspect(owner)["row_counts"]["delivery_orders"]==1
     platform_admin.set_active(owner,False,operator_label="test")
     assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["delivery_orders"]==1
+
+
+def test_delivery_attestation_cross_backend(backend,tmp_path):
+    import json
+    from app.api.dispatch import DispatchRelease
+    from app.api.drivers import DeliveryEvent
+    from app.services import auth,dispatch,drivers,execution,data_lifecycle as privacy
+    from test_dispatch import seed
+    owner=auth.create_organization("Handoff company")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(actor,"Driver")
+    access=auth.digest(drivers.issue_credential(actor,driver["id"],7)["token"])
+    release_command,_,_=seed(owner)
+    release=dispatch.release(actor,DispatchRelease.model_validate(release_command))
+    assignment=drivers.assign(actor,release["id"],"V1",driver["id"],1)
+    body=DeliveryEvent(stop_sequence=1,expected_version=0,status="delivered",
+                       request_key="handoff-event-key-001",handoff_method="reception_desk")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        one,two=pool.map(lambda _:execution.report(access,assignment["id"],body),range(2))
+    assert one==two and one["handoff_method"]=="reception_desk"
+    path=tmp_path/"handoff-export.json"
+    privacy.export_company(owner,path)
+    assert json.loads(path.read_text())["delivery_attestations"]==[{"event_id":one["id"],"method":"reception_desk"}]
+    assert privacy.inspect(owner)["row_counts"]["delivery_attestations"]==1
+    dispatch.cancel(actor,release["id"],1)
+    with storage.connect() as db:
+        db.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    assert privacy.inspect(owner)["row_counts"]["delivery_attestations"]==0
