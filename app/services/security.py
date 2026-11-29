@@ -84,7 +84,8 @@ def enforce_actor(request, actor):
     if not production() or getattr(request.state, "tenant_admitted", False):
         return
     path = request.url.path
-    if request.method == "POST" and path in ("/api/v1/optimize", "/api/v1/optimization-jobs", "/api/v1/evaluate-routes"):
+    if request.method == "POST" and (path in ("/api/v1/optimize", "/api/v1/optimization-jobs", "/api/v1/evaluate-routes")
+                                     or (path.startswith("/api/v1/dispatches/") and path.endswith("/reoptimization-preview"))):
         group, limit = "compute", 12
     elif request.method == "POST" and path == "/api/v1/geocode-orders":
         group, limit = "geocode", 6
