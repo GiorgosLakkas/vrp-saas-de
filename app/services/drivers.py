@@ -309,6 +309,12 @@ def driver_route(digest,assignment_id):
         result={key:route[key] for key in route_keys}
         result["stops_detail"]=[{key:stop.get(key) for key in stop_keys} for stop in route["stops_detail"]]
         depot=snapshot["request"]["depot"]
-        return {**dict(row),"driver":{"id":driver["id"],"name":driver["name"]},
+        from app.services import location_share
+        capability = {"location_sharing": True} if (
+            isinstance(digest, SessionAccess)
+            and location_share.enabled_for(driver["organization_id"])
+            and row["delivery_date"] == location_share.operational_date()
+        ) else {}
+        return {**dict(row),**capability,"driver":{"id":driver["id"],"name":driver["name"]},
                 "depot":{key:depot.get(key) for key in ("lat","lon","address")},
                 "route":result}

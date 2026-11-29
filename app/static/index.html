@@ -235,7 +235,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="section-divider"></div><h3 id="releasedHeading"></h3><div id="releasedList" class="history-list"></div>
 <div class="profile-actions"><button id="releasePrev" class="btn btn-secondary" type="button"></button><button id="releaseNext" class="btn btn-secondary" type="button"></button></div>
 <section id="releasedDetail" hidden><div class="section-divider"></div><div id="releasedDetails"></div><button id="cancelRelease" class="btn btn-secondary" type="button"></button>
-<section id="executionPanel" hidden><div class="section-divider"></div><h3 id="executionHeading"></h3><p id="executionNote" class="section-note"></p><button id="refreshExecution" class="btn btn-secondary" type="button"></button> <label><input type="checkbox" id="liveExecution"> <span id="liveExecutionLabel"></span></label><p id="executionStatus" role="status" class="section-note"></p><div id="executionSummary"></div><section id="executionExceptions" hidden><h4 id="executionExceptionsHeading"></h4><div id="executionExceptionList"></div></section><div id="executionRoutes" class="history-list"></div><details id="executionHistory" hidden><summary id="executionHistoryHeading"></summary><div id="executionEvents"></div></details></section>
+<section id="executionPanel" hidden><div class="section-divider"></div><h3 id="executionHeading"></h3><p id="executionNote" class="section-note"></p><button id="refreshExecution" class="btn btn-secondary" type="button"></button> <label><input type="checkbox" id="liveExecution"> <span id="liveExecutionLabel"></span></label><p id="executionStatus" role="status" class="section-note"></p><div id="executionSummary"></div><div id="executionLocations" hidden></div><section id="executionExceptions" hidden><h4 id="executionExceptionsHeading"></h4><div id="executionExceptionList"></div></section><div id="executionRoutes" class="history-list"></div><details id="executionHistory" hidden><summary id="executionHistoryHeading"></summary><div id="executionEvents"></div></details></section>
 <section id="assignmentPanel" hidden><div class="section-divider"></div><h3 id="assignmentHeading"></h3><p id="assignmentNote" class="section-note"></p><div id="assignmentList" class="history-list"></div><div id="assignmentForm" hidden><label class="form-label" id="assignmentVehicleLabel" for="assignmentVehicle"></label><select id="assignmentVehicle" class="field"></select><label class="form-label" id="assignmentDriverLabel" for="assignmentDriver"></label><select id="assignmentDriver" class="field"></select><button id="assignDriver" class="btn btn-primary" type="button"></button></div><button id="refreshAssignments" class="btn btn-secondary" type="button"></button></section></section>
 </dialog>
 <dialog id="historyDialog" class="rp-dialog" aria-labelledby="historyHeading"><div class="dialog-head"><h2 id="historyHeading" data-i18n="recentPlans">Verlauf / Letzte Pläne</h2><button id="closeHistory" type="button" class="dialog-close" data-i18n-aria="close" aria-label="Schließen">×</button></div><label id="historySearchLabel" class="form-label" for="historySearch">Suchen</label><input id="historySearch" class="field"><div id="recentRunsList" class="history-list"></div></dialog>
@@ -1288,10 +1288,11 @@ function unassignDriver(item){
 }
 
 const executionWords={
- en:{title:'Reported delivery progress',note:'Driver-reported outcomes, not live GPS or verified proof of delivery. Resolved includes delivered, failed and skipped. Refresh manually or enable live refresh while viewing this dispatch.',live:'Live refresh (15 seconds)',exceptions:'Delivery exceptions',noExceptions:'No failed or skipped stops reported.',unreviewed:'Needs decision',decision:'Recorded decision',retry_planned:'Retry planned',customer_contact_required:'Customer contact required',closed_no_retry:'Close without retry',decisionConfirm:'Record this permanent follow-up decision? It does not change the delivery outcome, create a retry or contact a customer.',decisionNote:'Follow-up decisions are permanent. Actual retry planning and customer contact remain manual.',decisionFailed:'Decision not confirmed. Refresh progress before retrying.',timingNote:'Times assume Europe/Berlin. ETA uses a recent delivery report and planned travel; not GPS or traffic. Overdue means no arrival report, not verified delay.',planned:'Planned arrival',estimated:'Estimated arrival',overdue:'Arrival report overdue',windowRisk:'Estimated time-window miss',timingUnavailable:'Schedule time unavailable (time zone or ambiguous start).',timingInactive:'Live timing is limited to the delivery date.',refresh:'Refresh progress',unavailable:'Progress unavailable. Refresh to retry.',resolved:'Resolved',pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',history:'Event history',none:'No delivery reports yet.',checked:'Last checked',cancelled:'Cancelled dispatch — historical reports',all:'All stops resolved; review exceptions separately.',released:'Released'},
- de:{title:'Gemeldeter Lieferfortschritt',note:'Fahrermeldungen, keine Live-GPS-Daten oder geprüften Zustellnachweise. Bearbeitet umfasst zugestellt, fehlgeschlagen und übersprungen. Manuell aktualisieren oder Live-Aktualisierung für diese Freigabe einschalten.',live:'Live-Aktualisierung (15 Sekunden)',exceptions:'Lieferausnahmen',noExceptions:'Keine fehlgeschlagenen oder übersprungenen Stopps gemeldet.',unreviewed:'Entscheidung offen',decision:'Erfasste Entscheidung',retry_planned:'Erneuter Versuch geplant',customer_contact_required:'Kundenkontakt erforderlich',closed_no_retry:'Ohne erneuten Versuch schließen',decisionConfirm:'Diese dauerhafte Folgeentscheidung erfassen? Sie ändert den Lieferstatus nicht, erstellt keinen neuen Versuch und kontaktiert keinen Kunden.',decisionNote:'Folgeentscheidungen sind dauerhaft. Erneute Planung und Kundenkontakt erfolgen manuell.',decisionFailed:'Entscheidung nicht bestätigt. Vor erneutem Versuch Fortschritt aktualisieren.',timingNote:'Zeiten für Europe/Berlin. ETA basiert auf einer aktuellen Zustellmeldung und geplanter Fahrzeit, nicht GPS oder Verkehr. Überfällig bedeutet fehlende Ankunftsmeldung, keine bestätigte Verspätung.',planned:'Geplante Ankunft',estimated:'Geschätzte Ankunft',overdue:'Ankunftsmeldung überfällig',windowRisk:'Geschätzte Zeitfensterüberschreitung',timingUnavailable:'Planzeit nicht verfügbar (Zeitzone oder mehrdeutiger Beginn).',timingInactive:'Live-Zeiten nur am Liefertag.',refresh:'Fortschritt aktualisieren',unavailable:'Fortschritt nicht verfügbar. Erneut aktualisieren.',resolved:'Bearbeitet',pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',history:'Meldungsverlauf',none:'Noch keine Liefermeldungen.',checked:'Zuletzt geprüft',cancelled:'Stornierte Freigabe — historische Meldungen',all:'Alle Stopps bearbeitet; Ausnahmen separat prüfen.',released:'Freigegeben'}
+ en:{title:'Reported delivery progress',note:'Driver-reported outcomes, not live GPS or verified proof of delivery. Resolved includes delivered, failed and skipped. Refresh manually or enable live refresh while viewing this dispatch.',live:'Live refresh (15 seconds)',exceptions:'Delivery exceptions',noExceptions:'No failed or skipped stops reported.',unreviewed:'Needs decision',decision:'Recorded decision',retry_planned:'Retry planned',customer_contact_required:'Customer contact required',closed_no_retry:'Close without retry',decisionConfirm:'Record this permanent follow-up decision? It does not change the delivery outcome, create a retry or contact a customer.',decisionNote:'Follow-up decisions are permanent. Actual retry planning and customer contact remain manual.',decisionFailed:'Decision not confirmed. Refresh progress before retrying.',locations:'Optional driver location check-ins',locationNote:'Approximate, driver-initiated positions only. Not live tracking, navigation or proof of presence. Expire within five minutes.',locationNone:'No current check-ins.',locationAccuracy:'Approximate accuracy',timingNote:'Times assume Europe/Berlin. ETA uses a recent delivery report and planned travel; not GPS or traffic. Overdue means no arrival report, not verified delay.',planned:'Planned arrival',estimated:'Estimated arrival',overdue:'Arrival report overdue',windowRisk:'Estimated time-window miss',timingUnavailable:'Schedule time unavailable (time zone or ambiguous start).',timingInactive:'Live timing is limited to the delivery date.',refresh:'Refresh progress',unavailable:'Progress unavailable. Refresh to retry.',resolved:'Resolved',pending:'Pending',arrived:'Arrived',delivered:'Delivered',failed:'Failed',skipped:'Skipped',customer_closed:'Customer closed',customer_unavailable:'Customer unavailable',refused:'Delivery refused',incorrect_address:'Incorrect address',damaged_goods:'Damaged goods',access_problem:'Access problem',other:'Other',history:'Event history',none:'No delivery reports yet.',checked:'Last checked',cancelled:'Cancelled dispatch — historical reports',all:'All stops resolved; review exceptions separately.',released:'Released'},
+ de:{title:'Gemeldeter Lieferfortschritt',note:'Fahrermeldungen, keine Live-GPS-Daten oder geprüften Zustellnachweise. Bearbeitet umfasst zugestellt, fehlgeschlagen und übersprungen. Manuell aktualisieren oder Live-Aktualisierung für diese Freigabe einschalten.',live:'Live-Aktualisierung (15 Sekunden)',exceptions:'Lieferausnahmen',noExceptions:'Keine fehlgeschlagenen oder übersprungenen Stopps gemeldet.',unreviewed:'Entscheidung offen',decision:'Erfasste Entscheidung',retry_planned:'Erneuter Versuch geplant',customer_contact_required:'Kundenkontakt erforderlich',closed_no_retry:'Ohne erneuten Versuch schließen',decisionConfirm:'Diese dauerhafte Folgeentscheidung erfassen? Sie ändert den Lieferstatus nicht, erstellt keinen neuen Versuch und kontaktiert keinen Kunden.',decisionNote:'Folgeentscheidungen sind dauerhaft. Erneute Planung und Kundenkontakt erfolgen manuell.',decisionFailed:'Entscheidung nicht bestätigt. Vor erneutem Versuch Fortschritt aktualisieren.',locations:'Freiwillige Fahrer-Standortmeldungen',locationNote:'Nur ungefähre, vom Fahrer ausgelöste Standorte. Keine Live-Verfolgung, Navigation oder Anwesenheitsbestätigung. Ablauf innerhalb von fünf Minuten.',locationNone:'Keine aktuellen Standortmeldungen.',locationAccuracy:'Ungefähre Genauigkeit',timingNote:'Zeiten für Europe/Berlin. ETA basiert auf einer aktuellen Zustellmeldung und geplanter Fahrzeit, nicht GPS oder Verkehr. Überfällig bedeutet fehlende Ankunftsmeldung, keine bestätigte Verspätung.',planned:'Geplante Ankunft',estimated:'Geschätzte Ankunft',overdue:'Ankunftsmeldung überfällig',windowRisk:'Geschätzte Zeitfensterüberschreitung',timingUnavailable:'Planzeit nicht verfügbar (Zeitzone oder mehrdeutiger Beginn).',timingInactive:'Live-Zeiten nur am Liefertag.',refresh:'Fortschritt aktualisieren',unavailable:'Fortschritt nicht verfügbar. Erneut aktualisieren.',resolved:'Bearbeitet',pending:'Offen',arrived:'Angekommen',delivered:'Zugestellt',failed:'Fehlgeschlagen',skipped:'Übersprungen',customer_closed:'Kunde geschlossen',customer_unavailable:'Kunde nicht erreichbar',refused:'Annahme verweigert',incorrect_address:'Falsche Adresse',damaged_goods:'Beschädigte Ware',access_problem:'Zugangsproblem',other:'Sonstiges',history:'Meldungsverlauf',none:'Noch keine Liefermeldungen.',checked:'Zuletzt geprüft',cancelled:'Stornierte Freigabe — historische Meldungen',all:'Alle Stopps bearbeitet; Ausnahmen separat prüfen.',released:'Freigegeben'}
 };
 const executionStates=['pending','arrived','delivered','failed','skipped'];
+let executionLocationClock=0;
 let executionData=null,executionChecked=null,executionError=false,executionEpoch=0,executionPolling=false;
  // BEGIN live execution policy
  function shouldPollExecution(state){
@@ -1316,10 +1317,10 @@ function resetExecution(){executionEpoch++;executionData=null;executionChecked=n
   const id=releaseDetail.id,epoch=executionEpoch;
   executionPolling=true;
   try{
-   const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true&include_decisions=true',{signal:AbortSignal.timeout(10000)});
+   const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true&include_decisions=true&include_locations=true',{signal:AbortSignal.timeout(10000)});
    if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open||!$('liveExecution').checked||document.hidden||releaseBusy)return;
    if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
-   executionData=response;executionChecked=new Date();
+   executionData=response;executionChecked=new Date();executionLocationClock=performance.now();
    if(response.dispatch_status!=='released')$('liveExecution').checked=false;
    renderExecution();
   }catch(_){
@@ -1332,10 +1333,10 @@ async function loadExecution(){
  resetExecution();if(!releaseDetail||!workspaceReady||!workspace.authenticated)return;
  const id=releaseDetail.id,epoch=executionEpoch;
  try{
-  const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true&include_decisions=true',{signal:AbortSignal.timeout(10000)});
+  const response=await releaseRequest('/'+encodeURIComponent(id)+'/progress?include_timing=true&include_decisions=true&include_locations=true',{signal:AbortSignal.timeout(10000)});
   if(epoch!==executionEpoch||releaseDetail?.id!==id||!$('dispatchDialog').open)return;
   if(response.dispatch_id!==id)throw Error('Dispatch mismatch');
-  executionData=response;executionChecked=new Date()
+  executionData=response;executionChecked=new Date();executionLocationClock=performance.now()
  }catch(_){if(epoch===executionEpoch&&releaseDetail?.id===id&&$('dispatchDialog').open){executionError=true;$('liveExecution').checked=false}}
  renderExecution();
 }
@@ -1366,7 +1367,31 @@ const exceptionActions=['retry_planned','customer_contact_required','closed_no_r
    }
   });
  }
+function renderLocationCheckins(data){
+ const root=$('executionLocations');root.replaceChildren();root.hidden=true;
+ if(!driverManager()||!Array.isArray(data?.location_checkins)||!$('dispatchDialog').open||document.hidden)return;
+ root.hidden=false;root.append(companyText('h4',ew('locations')),companyText('p',ew('locationNote')));
+ const elapsed=(performance.now()-executionLocationClock)/1000;
+ let count=0;
+ for(const point of data.location_checkins){
+  if(!Number.isFinite(point.expires_in_seconds)||point.expires_in_seconds<=elapsed)continue;
+  const row=companyText('p',point.vehicle_id+' · '+point.latitude.toFixed(3)+', '+point.longitude.toFixed(3)+' · '+ew('locationAccuracy')+': '+point.accuracy_m+' m · '+executionStamp(point.received_at));
+  row.dataset.locationExpires=String(executionLocationClock+point.expires_in_seconds*1000);
+  root.append(row);count++;
+ }
+ if(!count)root.append(companyText('p',ew('locationNone')));
+}
+function expireLocationRows(){
+ const root=$('executionLocations');
+ if(document.hidden||!$('dispatchDialog').open){root.replaceChildren();root.hidden=true;return}
+ for(const row of root.querySelectorAll('[data-location-expires]')){
+  if(Number(row.dataset.locationExpires)<=performance.now())row.remove();
+ }
+}
+document.addEventListener('visibilitychange',expireLocationRows);
+setInterval(expireLocationRows,1000);
 function renderExecution(){
+ renderLocationCheckins(null);
  for(const [id,key] of Object.entries({executionHeading:'title',executionNote:'note',refreshExecution:'refresh',executionHistoryHeading:'history',liveExecutionLabel:'live',executionExceptionsHeading:'exceptions'}))$(id).textContent=ew(key);
  const visible=workspaceReady&&workspace.authenticated&&!!releaseDetail;$('executionPanel').hidden=!visible;$('refreshExecution').disabled=releaseBusy;
  const summary=$('executionSummary'),routes=$('executionRoutes'),events=$('executionEvents'),exceptions=$('executionExceptionList');
@@ -1378,6 +1403,7 @@ function renderExecution(){
  if(!visible||releaseBusy)return;
  const data=executionData?.dispatch_id===releaseDetail.id?executionData:null;
  if(!data){$('executionStatus').textContent=executionError?ew('unavailable'):'';return}
+ renderLocationCheckins(data);
  $('executionStatus').textContent=ew('checked')+': '+executionChecked.toLocaleTimeString(lang==='de'?'de-DE':'en-GB');
  if(data.dispatch_status==='cancelled')summary.append(companyText('p',ew('cancelled')));
  const headline=companyText('strong',ew('resolved')+': '+data.resolved+' / '+data.total);headline.id='executionResolved';summary.append(headline);

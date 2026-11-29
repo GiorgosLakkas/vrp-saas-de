@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.services import dispatch, drivers, lifecycle, storage, execution_timing, exception_review
+from app.services import dispatch, drivers, lifecycle, storage, execution_timing, exception_review, location_share
 
 STATUSES=("pending","arrived","delivered","failed","skipped")
 TERMINAL=frozenset(("delivered","failed","skipped"))
@@ -115,7 +115,7 @@ def report(access,assignment_id,body):
                                  (event_id,owner)).fetchone())
 
 
-def company_progress(actor,dispatch_id,include_timing=False,include_decisions=False):
+def company_progress(actor,dispatch_id,include_timing=False,include_decisions=False,include_locations=False):
     owner=dispatch._tenant(actor)
     with storage.connect() as db:
         drivers._read_transaction(db)
@@ -136,7 +136,8 @@ def company_progress(actor,dispatch_id,include_timing=False,include_decisions=Fa
         total=sum(counts.values())
         resolved=sum(counts[state] for state in TERMINAL)
         decisions={"exception_decisions":exception_review.list_decisions(db,owner,dispatch_id)} if include_decisions else {}
+        positions=location_share.company_positions(db,actor,release) if include_locations else {}
         return {"dispatch_id":dispatch_id,"dispatch_status":release["status"],
                 "total":total,"counts":counts,"resolved":resolved,
                 "all_resolved":bool(total) and resolved==total,"routes":progress,
-                "events":events,**decisions}
+                "events":events,**decisions,**positions}
