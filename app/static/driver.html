@@ -7,7 +7,7 @@
 <header><strong>RoutePilot Driver</strong><div class="actions"><button id="de" type="button" class="secondary" lang="de">DE</button><button id="en" type="button" class="secondary" lang="en">EN</button></div></header>
 <section id="driverLogin" hidden><h1 id="title"></h1><p id="intro"></p><form id="loginForm"><label for="token" id="tokenLabel"></label><input id="token" type="password" required maxlength="128" autocomplete="off" spellcheck="false"><button id="loginButton" type="submit"></button></form></section>
 <section id="driverHome" hidden><h1 id="homeTitle"></h1><p id="driverName"></p><div class="actions"><button id="refresh" type="button"></button><button id="logout" class="secondary" type="button"></button></div><div id="routePicker"><p id="routeNote"></p><label for="deliveryDate" id="deliveryDateLabel"></label><input id="deliveryDate" type="date"><div class="actions"><button id="applyDate" class="secondary" type="button"></button><button id="clearDate" class="secondary" type="button"></button></div><div id="routes"></div><div class="actions"><button id="previous" class="secondary" type="button"></button><button id="next" class="secondary" type="button"></button></div></div></section>
-<section id="manifest" hidden aria-labelledby="manifestHeading"><button id="backRoutes" class="secondary" type="button"></button><h1 id="manifestHeading" tabindex="-1"></h1><p id="manifestStatus" role="status"></p><p id="manifestNotice" class="notice"></p><div id="manifestMetrics" class="metrics"></div><div id="manifestProgress" class="report-summary"></div><h2 id="depotHeading"></h2><div id="manifestDepot"></div><h2 id="stopHeading"></h2><ol id="manifestStops" class="stop-list"></ol><h2 id="breakHeading"></h2><div id="manifestBreaks"></div><h2 id="navHeading"></h2><p id="navNotice" class="muted"></p><div id="manifestNavigation"></div></section>
+<section id="manifest" hidden aria-labelledby="manifestHeading"><button id="backRoutes" class="secondary" type="button"></button><h1 id="manifestHeading" tabindex="-1"></h1><p id="manifestStatus" role="status"></p><p id="manifestNotice" class="notice"></p><div id="manifestMetrics" class="metrics"></div><div id="manifestProgress" class="report-summary"></div><div id="locationPanel" hidden><h2 id="locationHeading"></h2><p id="locationNote"></p><div class="actions"><button id="shareLocation" type="button"></button><button id="withdrawLocation" class="secondary" type="button"></button></div><p id="locationStatus" role="status"></p></div><h2 id="depotHeading"></h2><div id="manifestDepot"></div><h2 id="stopHeading"></h2><ol id="manifestStops" class="stop-list"></ol><h2 id="breakHeading"></h2><div id="manifestBreaks"></div><h2 id="navHeading"></h2><p id="navNotice" class="muted"></p><div id="manifestNavigation"></div></section>
 <p id="message" role="status" aria-live="polite"></p><p id="reportNotice" class="notice" role="status" hidden></p><button id="resolveUnavailableReport" type="button" class="secondary" hidden></button><button id="retryLogout" type="button" class="secondary" hidden></button><a href="/login" id="companyLink"></a>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -20,6 +20,11 @@ const executionWords={
 const states=['pending','arrived','delivered','failed','skipped'];
 const reasons=['customer_closed','customer_unavailable','refused','incorrect_address','damaged_goods','access_problem','other'];
 const terminalStates=new Set(['delivered','failed','skipped']);
+const locationWords={
+ en:{heading:'Optional location check-in',note:'While safely stopped, you may share one approximate position with your company dispatchers. It expires after five minutes, is not saved to route history, and can be withdrawn. No automatic or background tracking. Sharing is not required for delivery reports.',share:'Share current position once',withdraw:'Withdraw position',confirm:'Share your current approximate position with dispatch for up to five minutes? Only proceed while safely stopped.',sent:'Position shared for up to five minutes.',removed:'Position withdrawn.',failed:'Location request not confirmed. If needed, withdraw or contact dispatch. No automatic retry.'},
+ de:{heading:'Freiwillige Standortmeldung',note:'Im sicheren Stand können Sie einmalig einen ungefähren Standort an Ihre Disposition senden. Er läuft nach fünf Minuten ab, wird nicht im Tourenverlauf gespeichert und kann zurückgezogen werden. Keine automatische oder Hintergrundverfolgung. Liefermeldungen sind ohne Standort möglich.',share:'Aktuellen Standort einmalig teilen',withdraw:'Standort zurückziehen',confirm:'Ungefähren Standort bis zu fünf Minuten mit der Disposition teilen? Nur im sicheren Stand fortfahren.',sent:'Standort bis zu fünf Minuten geteilt.',removed:'Standort zurückgezogen.',failed:'Standortanfrage nicht bestätigt. Bei Bedarf zurückziehen oder Disposition kontaktieren. Keine automatische Wiederholung.'}
+};
+let locationStatus='';
 let lang='de';try{lang=localStorage.getItem('routepilot_language')==='en'?'en':'de'}catch(_){}
 let data=null,detail=null,progress=null,selected=null,busy=false,logoutPending=false,status='',offset=0,filter='',checkedAt=null,epoch=0,controller=null,uncertainAssignment=null,unavailableConfirmed=false;const size=25;
 function text(k){return words[lang][k]||executionWords[lang][k]}
@@ -54,11 +59,13 @@ function windowLabel(shift,stop){
  return plannedClock(shift,early)+' – '+plannedClock(shift,late)
 }
 function clearManifest(){
+ locationStatus='';$('locationPanel').hidden=true;$('locationStatus').textContent='';
  detail=null;progress=null;checkedAt=null;
  for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestProgress','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();
  $('manifest').hidden=true;
 }
 function renderManifest(){
+ renderLocation();
  const root=$('manifest');root.hidden=!detail||!progress||busy||!data||!navigator.onLine;if(root.hidden){for(const id of ['manifestHeading','manifestStatus','manifestMetrics','manifestProgress','manifestDepot','manifestStops','manifestBreaks','manifestNavigation'])$(id).replaceChildren();return}
  const route=detail.route,shift=detail.shift_start,stops=route.stops_detail;
  $('manifestHeading').textContent=detail.delivery_date+' · '+route.vehicle_id;
@@ -126,6 +133,41 @@ function reportStop(stop,state,next,reason){
   await loadDetail(id,generation);
  },{reporting:true});
 }
+function renderLocation(){
+ const w=locationWords[lang],panel=$('locationPanel');
+ panel.hidden=!detail?.location_sharing||!progress||busy||!data||!navigator.onLine||document.hidden;
+ $('locationHeading').textContent=w.heading;$('locationNote').textContent=w.note;
+ $('shareLocation').textContent=w.share;$('withdrawLocation').textContent=w.withdraw;
+ $('shareLocation').disabled=!navigator.geolocation||!window.isSecureContext;
+ $('locationStatus').textContent=locationStatus?w[locationStatus]:'';
+}
+function locationAction(remove){
+ if(busy||!detail?.location_sharing||!progress||!data||!navigator.onLine||document.hidden)return;
+ const id=detail.id;
+ if(!remove&&(!navigator.geolocation||!window.isSecureContext||!confirm(locationWords[lang].confirm)))return;
+ action(async generation=>{
+  try{
+   const path='/routes/'+encodeURIComponent(id)+'/location';
+   let result;
+   if(remove)result=await call(path,{method:'DELETE'});
+   else{
+    const position=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:false,timeout:10000,maximumAge:0}));
+    if(generation!==epoch||document.hidden||selected!==id)return;
+    const c=position.coords;
+    result=await call(path,post({latitude:c.latitude,longitude:c.longitude,accuracy_m:c.accuracy}));
+   }
+   if(generation!==epoch)return;
+   if(result?.ok!==true)throw Error('Location not confirmed');
+   locationStatus=remove?'removed':'sent';
+  }catch(e){
+   if(generation!==epoch)return;
+   locationStatus='failed';
+   if(e.status===401||e.status===404||e.status===409)throw e;
+  }
+ });
+}
+$('shareLocation').onclick=()=>locationAction(false);
+$('withdrawLocation').onclick=()=>locationAction(true);
 function render(){
  document.documentElement.lang=lang;
  for(const [id,key] of Object.entries({title:'title',intro:'intro',tokenLabel:'token',loginButton:'login',homeTitle:'home',routeNote:'note',refresh:'refresh',logout:'logout',previous:'previous',next:'next',companyLink:'company',deliveryDateLabel:'date',applyDate:'filter',clearDate:'all',backRoutes:'back',manifestNotice:'notice',depotHeading:'depot',stopHeading:'stops',breakHeading:'breaks',navHeading:'nav',navNotice:'navNote'}))$(id).textContent=text(key);

@@ -38,7 +38,7 @@ from app.services.durable_jobs import DurableJobManager
 from app.services import job_journal
 from app.services import auth, storage, insights
 from app.services.solver_worker import isolated_enabled
-from app.services import security, operations
+from app.services import security, operations, location_share
 from app.solver.engine import warmup_solver
 
 logger = logging.getLogger(__name__)
@@ -90,9 +90,21 @@ async def lifespan(app: FastAPI):
     else:
         manager = JobManager(max_per_organization=3 if security.production() else None)
     app.state.optimization_jobs = manager
+    async def expire_location_cache():
+        while True:
+            await asyncio.sleep(15)
+            location_share.sweep()
+
+    cleanup = asyncio.create_task(expire_location_cache())
     try:
         yield
     finally:
+        cleanup.cancel()
+        try:
+            await cleanup
+        except asyncio.CancelledError:
+            pass
+        location_share.clear()
         await manager.close()
         app.state.optimization_jobs = None
 
@@ -146,7 +158,11 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(self)"
+        if request.url.path == "/driver" and location_share.enabled()
+        else "camera=(), microphone=(), geolocation=()"
+    )
     # Dashboard currently loads MapLibre and Tailwind from CDNs. Production
     # should self-host these and then tighten script/style directives.
     response.headers["Content-Security-Policy"] = (
