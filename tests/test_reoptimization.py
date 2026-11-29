@@ -1,4 +1,5 @@
 """Recovery preview boundaries and stale-compute protection."""
+import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 
@@ -75,7 +76,9 @@ def test_preview_api_stale_and_permissions(workspace,monkeypatch):
     assert client.get(url,headers=ha).json()==release
     assert client.get(url+"/progress",headers=ha).json()==before
     async def changed(request,*args,**kwargs):
-        assert client.post(route+"/events",headers=hd,json=command("delivered")).status_code==201
+        # TestClient is synchronous; call from a worker thread, not its own ASGI loop.
+        response=await asyncio.to_thread(client.post,route+"/events",headers=hd,json=command("delivered"))
+        assert response.status_code==201,response.text
         return Result()
     monkeypatch.setattr(endpoint_module,"_optimize",changed)
     assert client.post(path,json=payload,headers=ha).status_code==409
