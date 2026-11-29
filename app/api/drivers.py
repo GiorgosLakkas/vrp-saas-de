@@ -119,17 +119,20 @@ class DeliveryEvent(BaseModel):
     reason:Literal["customer_closed","customer_unavailable","refused","incorrect_address",
                    "damaged_goods","access_problem","other"]|None=None
     request_key:str=Field(min_length=16,max_length=128,pattern=r"^[A-Za-z0-9_-]+$")
+    handoff_method:Literal["recipient_handoff","reception_desk","authorized_dropoff"]|None=None
 
     @model_validator(mode="after")
     def reason_matches_status(self):
         if (self.status in ("failed","skipped")) != (self.reason is not None):
             raise ValueError("Reason required only for failed or skipped deliveries")
+        if self.handoff_method is not None and self.status!="delivered":
+            raise ValueError("Handoff attestation is only allowed for delivered stops")
         return self
 
 
 @driver_router.get("/routes/{assignment_id}/progress")
-def my_progress(assignment_id:str,digest=Depends(drivers.driver_token)):
-    return execution.driver_progress(digest,assignment_id)
+def my_progress(assignment_id:str,include_attestations:bool=False,digest=Depends(drivers.driver_token)):
+    return execution.driver_progress(digest,assignment_id,include_attestations=include_attestations)
 
 
 @driver_router.post("/routes/{assignment_id}/events",status_code=201)
@@ -138,10 +141,11 @@ def report_delivery(assignment_id:str,body:DeliveryEvent,digest=Depends(drivers.
 
 
 @management_router.get("/dispatches/{dispatch_id}/progress")
-def dispatch_progress(dispatch_id:str,include_timing:bool=False,include_decisions:bool=False,include_locations:bool=False,
+def dispatch_progress(dispatch_id:str,include_timing:bool=False,include_decisions:bool=False,include_locations:bool=False,include_attestations:bool=False,
                       actor:Principal=Depends(principal)):
     return execution.company_progress(actor,dispatch_id,include_timing=include_timing,
-                                      include_decisions=include_decisions,include_locations=include_locations)
+                                      include_decisions=include_decisions,include_locations=include_locations,
+                                      include_attestations=include_attestations)
 
 
 class ExceptionDecision(BaseModel):

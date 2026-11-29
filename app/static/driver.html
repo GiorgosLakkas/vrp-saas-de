@@ -20,6 +20,12 @@ const executionWords={
 const states=['pending','arrived','delivered','failed','skipped'];
 const reasons=['customer_closed','customer_unavailable','refused','incorrect_address','damaged_goods','access_problem','other'];
 const terminalStates=new Set(['delivered','failed','skipped']);
+const handoffMethods=['recipient_handoff','reception_desk','authorized_dropoff'];
+const handoffWords={
+ en:{label:'Handoff attestation (optional)',none:'No additional attestation',recipient_handoff:'Handed to recipient',reception_desk:'Accepted at reception',authorized_dropoff:'Left at authorized drop-off',confirm:'I confirm this handoff occurred as described. This is my report, not a recipient signature.',recorded:'Driver-attested handoff',missing:'No additional handoff attestation'},
+ de:{label:'Übergabebestätigung (optional)',none:'Keine zusätzliche Bestätigung',recipient_handoff:'An Empfänger übergeben',reception_desk:'Am Empfang angenommen',authorized_dropoff:'Am genehmigten Ablageort abgelegt',confirm:'Ich bestätige die beschriebene Übergabe. Dies ist meine Meldung, keine Empfängerunterschrift.',recorded:'Vom Fahrer bestätigte Übergabe',missing:'Keine zusätzliche Übergabebestätigung'}
+};
+function hw(k){return handoffWords[lang][k]}
 const locationWords={
  en:{heading:'Optional location check-in',note:'While safely stopped, you may share one approximate position with your company dispatchers. It expires after five minutes, is not saved to route history, and can be withdrawn. No automatic or background tracking. Sharing is not required for delivery reports.',share:'Share current position once',withdraw:'Withdraw position',confirm:'Share your current approximate position with dispatch for up to five minutes? Only proceed while safely stopped.',sent:'Position shared for up to five minutes.',removed:'Position withdrawn.',failed:'Location request not confirmed. If needed, withdraw or contact dispatch. No automatic retry.'},
  de:{heading:'Freiwillige Standortmeldung',note:'Im sicheren Stand können Sie einmalig einen ungefähren Standort an Ihre Disposition senden. Er läuft nach fünf Minuten ab, wird nicht im Tourenverlauf gespeichert und kann zurückgezogen werden. Keine automatische oder Hintergrundverfolgung. Liefermeldungen sind ohne Standort möglich.',share:'Aktuellen Standort einmalig teilen',withdraw:'Standort zurückziehen',confirm:'Ungefähren Standort bis zu fünf Minuten mit der Disposition teilen? Nur im sicheren Stand fortfahren.',sent:'Standort bis zu fünf Minuten geteilt.',removed:'Standort zurückgezogen.',failed:'Standortanfrage nicht bestätigt. Bei Bedarf zurückziehen oder Disposition kontaktieren. Keine automatische Wiederholung.'}
@@ -102,6 +108,7 @@ function reportControls(stop,state){
  controls.append(el('div',text(state.status),'stop-state '+state.status));
  if(state.reason)controls.append(el('p',text('reason')+': '+text(state.reason)));
  if(state.recorded_at)controls.append(el('p',text('reported')+': '+new Date(state.recorded_at).toISOString().replace('T',' ').replace('Z',''),'muted'));
+ if(state.status==='delivered')controls.append(el('p',state.handoff_method?hw('recorded')+': '+hw(state.handoff_method):hw('missing'),'muted'));
  if(terminalStates.has(state.status))return controls;
  const statusId='report-status-'+stop.sequence,reasonId='report-reason-'+stop.sequence;
  const label=el('label',text('status'));label.htmlFor=statusId;
@@ -111,25 +118,31 @@ function reportControls(stop,state){
  const reasonWrap=el('div'),reasonLabel=el('label',text('reason')),reason=el('select');reasonLabel.htmlFor=reasonId;reason.id=reasonId;reason.dataset.reportReason=String(stop.sequence);
  reason.append(selectOption('',text('selectReason')));for(const value of reasons)reason.append(selectOption(value,text(value)));
  reasonWrap.append(reasonLabel,reason);reasonWrap.hidden=true;
+ const handoffWrap=el('div'),handoff=el('select'),handoffLabel=el('label',hw('label'));
+ handoff.id='handoff-'+stop.sequence;handoff.dataset.handoffMethod=String(stop.sequence);handoffLabel.htmlFor=handoff.id;
+ handoff.append(selectOption('',hw('none')));for(const method of handoffMethods)handoff.append(selectOption(method,hw(method)));
+ handoffWrap.append(handoffLabel,handoff);handoffWrap.hidden=true;
  const submit=el('button',text('submit'));submit.type='button';submit.dataset.reportSubmit=String(stop.sequence);submit.disabled=true;
- const sync=()=>{const needed=['failed','skipped'].includes(select.value);reasonWrap.hidden=!needed;submit.disabled=busy||!!uncertainAssignment||!select.value||(needed&&!reason.value)};
- select.onchange=()=>{reason.value='';sync()};reason.onchange=sync;
- submit.onclick=()=>reportStop(stop,state,select.value,reasonWrap.hidden?null:reason.value);
- controls.append(label,select,reasonWrap,submit);sync();return controls
+ const sync=()=>{const needed=['failed','skipped'].includes(select.value);reasonWrap.hidden=!needed;handoffWrap.hidden=select.value!=='delivered';submit.disabled=busy||!!uncertainAssignment||!select.value||(needed&&!reason.value)};
+ select.onchange=()=>{reason.value='';handoff.value='';sync()};reason.onchange=sync;
+ submit.onclick=()=>reportStop(stop,state,select.value,reasonWrap.hidden?null:reason.value,handoffWrap.hidden?null:handoff.value||null);
+ controls.append(label,select,reasonWrap,handoffWrap,submit);sync();return controls
 }
-function reportStop(stop,state,next,reason){
+function reportStop(stop,state,next,reason,method=null){
  if(busy||uncertainAssignment||!detail||!progress||!data||!navigator.onLine||!states.includes(next)||next==='pending'||terminalStates.has(state.status))return;
  const current=progress.stops.find(s=>s.sequence===stop.sequence);
  if(!current||current.version!==state.version||current.order_id!==stop.id)return;
  if(next==='arrived'&&state.status!=='pending')return;
  if(['failed','skipped'].includes(next)?!reasons.includes(reason):reason!==null)return;
- if(!confirm(text('confirm')+': '+stop.id+' — '+text(next)+(reason?' · '+text(reason):'')+(terminalStates.has(next)?'\n'+text('terminal'):'')))return;
+ if(method!==null&&(next!=='delivered'||!handoffMethods.includes(method)))return;
+ if(!confirm(text('confirm')+': '+stop.id+' — '+text(next)+(reason?' · '+text(reason):'')+(terminalStates.has(next)?'\n'+text('terminal'):'')+(method!==null?'\n'+hw('confirm')+'\n'+hw(method):'')))return;
  const id=detail.id,body={stop_sequence:stop.sequence,expected_version:state.version,status:next,reason,request_key:Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join('')};
+ if(method!==null)body.handoff_method=method;
  uncertainAssignment=id;unavailableConfirmed=false;clearManifest();
  action(async generation=>{
   const event=await call('/routes/'+encodeURIComponent(id)+'/events',post(body));
   if(generation!==epoch)return;
-  if(event.stop_sequence!==body.stop_sequence||event.version!==body.expected_version+1||event.status!==body.status||event.assignment_id!==id)throw Error('Event mismatch');
+  if(event.stop_sequence!==body.stop_sequence||event.version!==body.expected_version+1||event.status!==body.status||event.assignment_id!==id||(event.handoff_method??null)!==method)throw Error('Event mismatch');
   await loadDetail(id,generation);
  },{reporting:true});
 }
@@ -215,7 +228,7 @@ async function loadDetail(id,generation){
  const result=await call(path);
  if(generation!==epoch)return;
  if(result.id!==id||result.driver.id!==data?.driver.id)throw Error('Assignment mismatch');
- const current=await call(path+'/progress');
+ const current=await call(path+'/progress?include_attestations=true');
  if(generation!==epoch)return;
  if(current.assignment_id!==id||current.dispatch_id!==result.dispatch_id||current.vehicle_id!==result.route.vehicle_id||
     !Array.isArray(current.stops)||current.stops.length!==result.route.stops_detail.length||

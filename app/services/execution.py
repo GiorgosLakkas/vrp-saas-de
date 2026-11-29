@@ -63,15 +63,49 @@ def _progress(route,events):
             "stops":stops}
 
 
-def driver_progress(access,assignment_id):
+HANDOFF_METHODS=frozenset(("recipient_handoff","reception_desk","authorized_dropoff"))
+
+
+def _attestations(db,owner,dispatch_id,vehicle_id=None):
+    sql="""SELECT a.event_id,a.method,e.stop_sequence
+           FROM delivery_attestations a JOIN delivery_events e
+             ON a.organization_id=e.organization_id AND a.event_id=e.id
+           WHERE a.organization_id=? AND e.dispatch_id=? AND e.status='delivered'"""
+    params=[owner,dispatch_id]
+    if vehicle_id is not None:
+        sql+=" AND e.vehicle_id=?"
+        params.append(vehicle_id)
+    return [dict(row) for row in db.execute(sql+" ORDER BY e.vehicle_id,e.stop_sequence",
+                                          tuple(params)).fetchall()]
+
+
+def _handoff(db,owner,event_id):
+    row=db.execute("SELECT method FROM delivery_attestations WHERE organization_id=? AND event_id=?",
+                   (owner,event_id)).fetchone()
+    return row["method"] if row is not None else None
+
+
+def _reported_event(row,method):
+    event=_event(row)
+    if method is not None:
+        event["handoff_method"]=method
+    return event
+
+
+def driver_progress(access,assignment_id,include_attestations=False):
     with storage.connect() as db:
         drivers._read_transaction(db)
         driver=drivers._access(db,access)
         assignment,route=_assignment(db,driver,assignment_id)
         events=_events(db,driver["organization_id"],assignment["dispatch_id"],assignment["vehicle_id"])
         # Current stop states only, without earlier drivers' assignment identifiers.
-        return {"assignment_id":assignment_id,"dispatch_id":assignment["dispatch_id"],
-                **_progress(route,events)}
+        progress=_progress(route,events)
+        if include_attestations:
+            methods={a["stop_sequence"]:a["method"] for a in _attestations(
+                db,driver["organization_id"],assignment["dispatch_id"],assignment["vehicle_id"])}
+            for stop in progress["stops"]:
+                stop["handoff_method"]=methods.get(stop["sequence"])
+        return {"assignment_id":assignment_id,"dispatch_id":assignment["dispatch_id"],**progress}
 
 
 def report(access,assignment_id,body):
@@ -84,6 +118,9 @@ def report(access,assignment_id,body):
         lifecycle.organization(db,owner,lock=True,require_active=True)
         driver=drivers._access(db,access)
         assignment,route=_assignment(db,driver,assignment_id)
+        method=body.handoff_method
+        if method is not None and (body.status!="delivered" or method not in HANDOFF_METHODS):
+            raise HTTPException(422,"Invalid delivery handoff attestation")
         sequence=body.stop_sequence
         if not 1<=sequence<=len(route["stop_ids"]):
             raise HTTPException(404,"Stop not found")
@@ -93,9 +130,10 @@ def report(access,assignment_id,body):
                             (owner,assignment_id,body.request_key)).fetchone()
         if existing is not None:
             if (existing["stop_sequence"]!=sequence or existing["status"]!=body.status
-                or existing["reason"]!=body.reason or existing["version"]!=body.expected_version+1):
+                or existing["reason"]!=body.reason or existing["version"]!=body.expected_version+1
+                or _handoff(db,owner,existing["id"])!=method):
                 raise HTTPException(409,"Event request key was used with different inputs")
-            return _event(existing)
+            return _reported_event(existing,method)
         latest=db.execute("""SELECT * FROM delivery_events WHERE organization_id=? AND dispatch_id=?
                              AND vehicle_id=? AND stop_sequence=? ORDER BY version DESC LIMIT 1""",
                           (owner,assignment["dispatch_id"],assignment["vehicle_id"],sequence)).fetchone()
@@ -111,11 +149,14 @@ def report(access,assignment_id,body):
                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (event_id,owner,assignment["dispatch_id"],assignment_id,assignment["vehicle_id"],
                     sequence,order_id,version+1,body.status,body.reason,dispatch._now(),body.request_key))
-        return _event(db.execute("SELECT * FROM delivery_events WHERE id=? AND organization_id=?",
-                                 (event_id,owner)).fetchone())
+        if method is not None:
+            db.execute("INSERT INTO delivery_attestations(event_id,organization_id,method) VALUES (?,?,?)",
+                       (event_id,owner,method))
+        return _reported_event(db.execute("SELECT * FROM delivery_events WHERE id=? AND organization_id=?",
+                                          (event_id,owner)).fetchone(),method)
 
 
-def company_progress(actor,dispatch_id,include_timing=False,include_decisions=False,include_locations=False):
+def company_progress(actor,dispatch_id,include_timing=False,include_decisions=False,include_locations=False,include_attestations=False):
     owner=dispatch._tenant(actor)
     with storage.connect() as db:
         drivers._read_transaction(db)
@@ -137,7 +178,8 @@ def company_progress(actor,dispatch_id,include_timing=False,include_decisions=Fa
         resolved=sum(counts[state] for state in TERMINAL)
         decisions={"exception_decisions":exception_review.list_decisions(db,owner,dispatch_id)} if include_decisions else {}
         positions=location_share.company_positions(db,actor,release) if include_locations else {}
+        attestations={"delivery_attestations":_attestations(db,owner,dispatch_id)} if include_attestations else {}
         return {"dispatch_id":dispatch_id,"dispatch_status":release["status"],
                 "total":total,"counts":counts,"resolved":resolved,
                 "all_resolved":bool(total) and resolved==total,"routes":progress,
-                "events":events,**decisions,**positions}
+                "events":events,**decisions,**positions,**attestations}
