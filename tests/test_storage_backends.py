@@ -873,3 +873,65 @@ def test_exception_decisions_cross_backend(backend,tmp_path):
     assert privacy.inspect(owner)["row_counts"]["delivery_exception_decisions"]==0
     platform_admin.set_active(owner,False,operator_label="test")
     assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["drivers"]==1
+
+
+def test_customer_directory_cross_backend(backend,tmp_path):
+    import json
+    from fastapi import HTTPException
+    from app.api.customers import CustomerCreate,CustomerUpdate
+    from app.services import auth,customers,data_lifecycle as privacy,platform_admin
+    owner=auth.create_organization("Directory company")
+    admin=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    payload={"code":"B1","name":"Bakery","address":"Test street 1","lat":48.1,"lon":11.5,"service_seconds":120}
+    body=CustomerCreate.model_validate(payload)
+    def create(_):
+        try:
+            return customers.create(admin,body)
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(create,range(2)))
+    assert sum(x is None for x in results)==1
+    item=next(x for x in results if x is not None)
+    updated=customers.update(admin,item["id"],CustomerUpdate.model_validate({**payload,"revision":1,"name":"New name"}))
+    assert updated["revision"]==2
+    path=tmp_path/"customer-export.json"
+    privacy.export_company(owner,path)
+    assert json.loads(path.read_text())["customers"]==[updated]
+    assert privacy.inspect(owner)["row_counts"]["customers"]==1
+    platform_admin.set_active(owner,False,operator_label="test")
+    receipt=privacy.erase_company(owner,confirm=owner,offline=True)
+    assert receipt["deleted_rows"]["customers"]==1
+    assert privacy.verify_erased(owner)["absent"]
+
+
+def test_delivery_orders_cross_backend(backend,tmp_path):
+    import json
+    from datetime import date
+    from fastapi import HTTPException
+    from app.api.customers import CustomerCreate
+    from app.api.delivery_orders import DeliveryOrderCreate
+    from app.services import auth,customers,delivery_orders,data_lifecycle as privacy,platform_admin
+    owner=auth.create_organization("Bookings")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    customer=customers.create(actor,CustomerCreate(code="A",name="Bakery",address="Test 1",lat=48,lon=11))
+    body=DeliveryOrderCreate(customer_id=customer["id"],reference="REF-1",delivery_date=date(2026,12,1),demand=2)
+    def create(_):
+        try:
+            return delivery_orders.create(actor,body)
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(create,range(2)))
+    assert sum(item is None for item in results)==1
+    order=next(item for item in results if item is not None)
+    customers.delete(actor,customer["id"],1)
+    assert delivery_orders.list_orders(actor,date(2026,12,1))==[order]
+    path=tmp_path/"bookings-export.json"
+    privacy.export_company(owner,path)
+    assert json.loads(path.read_text())["delivery_orders"]==[order]
+    assert privacy.inspect(owner)["row_counts"]["delivery_orders"]==1
+    platform_admin.set_active(owner,False,operator_label="test")
+    assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["delivery_orders"]==1

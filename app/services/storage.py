@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 15
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -335,6 +335,52 @@ def _migrate(db):
         """)
         db.execute("CREATE INDEX exception_decisions_owner_idx ON delivery_exception_decisions(organization_id,event_id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (13,))
+    if 14 not in versions:
+        db.execute("""
+            CREATE TABLE customers (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                address TEXT NOT NULL,
+                lat DOUBLE PRECISION NOT NULL CHECK (lat BETWEEN -90 AND 90),
+                lon DOUBLE PRECISION NOT NULL CHECK (lon BETWEEN -180 AND 180),
+                service_seconds DOUBLE PRECISION NOT NULL CHECK (service_seconds BETWEEN 0 AND 86400),
+                revision INTEGER NOT NULL CHECK (revision>=1),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(organization_id,code)
+            )
+        """)
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (14,))
+    if 15 not in versions:
+        db.execute("""
+            CREATE TABLE delivery_orders (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                reference TEXT NOT NULL,
+                customer_id TEXT NOT NULL,
+                customer_code TEXT NOT NULL,
+                customer_name TEXT NOT NULL,
+                customer_address TEXT NOT NULL,
+                lat DOUBLE PRECISION NOT NULL CHECK(lat BETWEEN -90 AND 90),
+                lon DOUBLE PRECISION NOT NULL CHECK(lon BETWEEN -180 AND 180),
+                delivery_date TEXT NOT NULL,
+                demand DOUBLE PRECISION NOT NULL CHECK(demand>=0),
+                service_seconds DOUBLE PRECISION NOT NULL CHECK(service_seconds BETWEEN 0 AND 86400),
+                earliest_seconds DOUBLE PRECISION CHECK(earliest_seconds BETWEEN 0 AND 86400),
+                latest_seconds DOUBLE PRECISION CHECK(latest_seconds BETWEEN 0 AND 86400),
+                priority INTEGER NOT NULL CHECK(priority BETWEEN 0 AND 100),
+                status TEXT NOT NULL CHECK(status IN ('open','cancelled')),
+                revision INTEGER NOT NULL CHECK(revision>=1),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                CHECK(earliest_seconds IS NULL OR latest_seconds IS NULL OR earliest_seconds<=latest_seconds),
+                UNIQUE(organization_id,reference)
+            )
+        """)
+        db.execute("CREATE INDEX delivery_orders_owner_date_idx ON delivery_orders(organization_id,delivery_date,reference)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (15,))
     db.raw.commit()
 
 
