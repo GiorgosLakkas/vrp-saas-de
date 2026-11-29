@@ -32,6 +32,7 @@ from app.api.routes import router, OptimizationRequest, _optimize, get_osrm_base
 from app.api.company import router as company_router
 from app.api.planning import router as planning_router
 from app.api.customers import router as customers_router
+from app.api.delivery_orders import router as delivery_orders_router
 from app.api.dispatch import router as dispatch_router
 from app.api.drivers import management_router as driver_management_router, driver_router
 from app.services.jobs import JobManager
@@ -195,6 +196,7 @@ app.include_router(router)
 app.include_router(company_router)
 app.include_router(planning_router)
 app.include_router(customers_router)
+app.include_router(delivery_orders_router)
 app.include_router(dispatch_router)
 app.include_router(driver_management_router)
 app.include_router(driver_router)
