@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -335,6 +335,24 @@ def _migrate(db):
         """)
         db.execute("CREATE INDEX exception_decisions_owner_idx ON delivery_exception_decisions(organization_id,event_id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (13,))
+    if 14 not in versions:
+        db.execute("""
+            CREATE TABLE customers (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id),
+                code TEXT NOT NULL,
+                name TEXT NOT NULL,
+                address TEXT NOT NULL,
+                lat DOUBLE PRECISION NOT NULL CHECK (lat BETWEEN -90 AND 90),
+                lon DOUBLE PRECISION NOT NULL CHECK (lon BETWEEN -180 AND 180),
+                service_seconds DOUBLE PRECISION NOT NULL CHECK (service_seconds BETWEEN 0 AND 86400),
+                revision INTEGER NOT NULL CHECK (revision>=1),
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                UNIQUE(organization_id,code)
+            )
+        """)
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (14,))
     db.raw.commit()
 
 

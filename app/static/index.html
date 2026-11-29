@@ -69,7 +69,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
       <div class="brand-mark" aria-hidden="true">RP</div>
       <div><div class="brand-name">RoutePilot <small>/ DE</small></div><div class="brand-sub" data-i18n="tagline">Intelligente Tourenplanung für kleine Flotten</div></div>
     </div>
-    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openHelp" class="btn btn-secondary">Hilfe</button><button type="button" id="openDrivers" class="btn btn-secondary" hidden>Fahrer</button><button type="button" id="openDispatches" class="btn btn-secondary" hidden>Disposition</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
+    <div class="header-tools"><span id="workspaceRole" class="health-chip" hidden></span><button type="button" id="openJobs" class="btn btn-secondary" hidden>Aufträge (Solver)</button><button type="button" id="openInsights" class="btn btn-secondary">Kennzahlen</button><button type="button" id="openHelp" class="btn btn-secondary">Hilfe</button><button type="button" id="openDrivers" class="btn btn-secondary" hidden>Fahrer</button><button type="button" id="openDispatches" class="btn btn-secondary" hidden>Disposition</button><button type="button" id="openPlanning" class="btn btn-secondary">Planungen</button><button type="button" id="openCustomers" class="btn btn-secondary" hidden>Kunden</button><button type="button" id="openCompany" class="btn btn-secondary" hidden>Team</button><button type="button" id="signOut" class="btn btn-secondary" hidden>Abmelden</button><span id="backendHealth" class="health-chip" role="status">● Backend</span><button id="openHistory" class="btn btn-secondary" type="button" data-i18n="recentPlans">Verlauf / Letzte Pläne</button><button id="toggleRail" class="btn btn-secondary" type="button" data-i18n-title="toggleSettings" title="Toggle settings" aria-label="Toggle configuration">☷</button><div class="language-wrap"><span class="lang-label" data-i18n="language">Sprache</span>
       <div class="lang-switch" role="group" data-i18n-aria="language" aria-label="Sprache">
         <button id="langDe" type="button" class="lang-option" data-lang="de" aria-pressed="true" aria-label="Deutsch">DE</button>
         <button id="langEn" type="button" class="lang-option" data-lang="en" aria-pressed="false" aria-label="English">EN</button>
@@ -180,6 +180,21 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <div class="profile-actions"><button id="weeklySave" type="button" class="btn btn-primary"></button><button id="weeklyClose" type="button" class="btn btn-secondary"></button></div>
 <div class="section-divider"></div><label for="weeklyDate" id="weeklyDateLabel" class="form-label"></label><input type="date" id="weeklyDate" class="field">
 <div id="weeklyCount" class="section-note" aria-live="polite"></div><button id="weeklyGenerate" type="button" class="btn btn-secondary"></button></section></dialog>
+<dialog id="customerDialog" class="rp-dialog" aria-labelledby="customerHeading">
+<div class="dialog-head"><h2 id="customerHeading"></h2><button id="closeCustomers" type="button" class="dialog-close" aria-label="Close">×</button></div>
+<p id="customerNote" class="section-note"></p>
+<label id="customerSearchLabel" for="customerSearch" class="form-label"></label><input id="customerSearch" class="field" maxlength="300">
+<div class="profile-actions"><button id="refreshCustomers" class="btn btn-secondary" type="button"></button><button id="newCustomer" class="btn btn-secondary" type="button"></button></div>
+<p id="customerStatus" class="run-status" role="status"></p><div id="customerList" class="history-list"></div>
+<form id="customerForm" hidden><div class="section-divider"></div><h3 id="customerFormHeading"></h3>
+<label for="customerCode" id="customerCodeLabel" class="form-label"></label><input id="customerCode" class="field" required maxlength="40" pattern="[A-Za-z0-9_\-]+">
+<label for="customerName" id="customerNameLabel" class="form-label"></label><input id="customerName" class="field" required maxlength="120">
+<label for="customerAddress" id="customerAddressLabel" class="form-label"></label><input id="customerAddress" class="field" required maxlength="300">
+<div class="input-grid">
+<label><span id="customerLatLabel" class="form-label"></span><input id="customerLat" class="field" type="number" step="any" min="-90" max="90" required></label>
+<label><span id="customerLonLabel" class="form-label"></span><input id="customerLon" class="field" type="number" step="any" min="-180" max="180" required></label>
+<label><span id="customerServiceLabel" class="form-label"></span><input id="customerService" class="field" type="number" step="any" min="0" max="1440" required></label></div>
+<div class="profile-actions"><button id="saveCustomer" class="btn btn-primary" type="submit"></button><button id="cancelCustomerEdit" class="btn btn-secondary" type="button"></button></div></form></dialog>
 <dialog id="orderDialog" class="rp-dialog" aria-labelledby="orderEditHeading"><div class="dialog-head"><h2 id="orderEditHeading">Aufträge bearbeiten</h2><button type="button" id="closeOrders" class="dialog-close" aria-label="Close">×</button></div>
 <label id="orderSelectLabel" for="orderSelect" class="form-label">Auftrag</label><select id="orderSelect" class="field"></select>
 <form id="orderForm" style="margin-top:14px"><label for="editOrderId" class="form-label">ID</label><input id="editOrderId" class="field" required maxlength="120">
@@ -246,7 +261,7 @@ function storedLanguage(){try{return localStorage.getItem('routepilot_language')
 let lang=storedLanguage(),scenario=null,result=null,map=null,markers=[],visible=new Set(),renderSeq=0,statusKey='',statusSuffix='',selectedRoute=null,orderQuery='',statusArgs=[];let profilesCache=[],historyCache=[],activeInfo=null,healthState=null;const colors=['#4f46e5','#f97316','#059669','#dc2626','#0891b2','#a855f7','#ca8a04','#e11d48'];const $=id=>document.getElementById(id);const tr=k=>dict[lang][k]||k;const num=x=>Number(x||0);const fmt=x=>num(x).toLocaleString(lang==='de'?'de-DE':'en-US',{maximumFractionDigits:1});const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function updateStatus(key,suffix='',args=[]){statusKey=key;statusSuffix=suffix;statusArgs=args;$('status').textContent=key==='customerError'?supportWords[lang].errors[lastFailure]||supportWords[lang].errors.unknown:key?tr(key)+(args.length?' '+args.join(' '):suffix):''}
 function translate(){
- renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();renderHelp();renderReleases();renderDrivers();
+ renderWorkspace();renderJob();renderCompany();renderPlanning();renderInsights();renderRecentJobs();renderHelp();renderReleases();renderDrivers();renderCustomers();
  document.documentElement.lang=lang;document.title=lang==='de'?'RoutePilot · Tourenplanung':'RoutePilot · Route Planning';
  document.querySelectorAll('[data-i18n]').forEach(el=>{if(el.id==='manifests'&&result)return;el.textContent=tr(el.dataset.i18n)});
  document.querySelectorAll('[data-i18n-title]').forEach(el=>el.title=tr(el.dataset.i18nTitle));
@@ -574,6 +589,7 @@ function renderWorkspace(){
  $('openJobs').hidden=!workspace.async_jobs;
  $('openDispatches').hidden=!workspace.authenticated;
  $('openDrivers').hidden=!workspace.authenticated||workspace.role==='viewer';
+ $('openCustomers').hidden=!workspaceReady||!workspace.authenticated;
  $('openOrders').disabled=workspace.role==='viewer';
  renderGuide();
  $('openCompany').hidden=!(workspace.authenticated&&workspace.role==='admin');
@@ -832,6 +848,100 @@ $('orderForm').onsubmit=e=>{
  setScenario(draft,true);refreshOrderEditor(index<0?draft.orders.length-1:index);$('orderEditStatus').textContent=pw('updated');
 };
 $('removeOrder').onclick=()=>{if(!mayEdit())return;const index=Number($('orderSelect').value);if(index<0||!confirm(pw('confirmOrder')))return;const draft=draftSnapshot();draft.orders.splice(index,1);setScenario(draft,true);refreshOrderEditor()};
+const customerWords={
+ en:{heading:'Customers',note:'Reusable delivery locations. Enter verified coordinates; no automatic geocoding. Adding an order copies coordinates and default service time into the current plan, not a live customer link. Do not enter personal contact information.',search:'Search code, name or address',refresh:'Refresh',new:'New customer',edit:'Edit',remove:'Delete',save:'Save customer',cancel:'Cancel edit',code:'Customer code (letters, digits, _ or -)',name:'Business / location name',address:'Delivery address',lat:'Latitude',lon:'Longitude',service:'Default service (min)',empty:'No matching customers.',error:'Directory request failed. Refresh before retrying.',conflict:'Duplicate code, limit reached or record changed. Refresh before retrying.',saved:'Customer saved.',deleted:'Customer deleted.',deleteConfirm:'Permanently delete this directory record? Previously copied orders, plans and dispatches are not deleted.',add:'Add to current plan',orderId:'Unique order ID for this delivery',demand:'Delivery quantity (nonnegative)',invalid:'Enter a unique order ID and valid quantity; the plan must have fewer than 250 orders.',added:'Order copied to current plan. Review quantity, priority and time windows before optimizing.',needPlan:'Open or create a planning scenario first.'},
+ de:{heading:'Kunden',note:'Wiederverwendbare Lieferorte. Geprüfte Koordinaten eingeben; keine automatische Geokodierung. Beim Hinzufügen werden Koordinaten und Standardservicezeit in die aktuelle Planung kopiert, ohne laufende Kundenverknüpfung. Keine persönlichen Kontaktdaten eingeben.',search:'Code, Name oder Adresse suchen',refresh:'Aktualisieren',new:'Neuer Kunde',edit:'Bearbeiten',remove:'Löschen',save:'Kunde speichern',cancel:'Bearbeitung abbrechen',code:'Kundencode (Buchstaben, Ziffern, _ oder -)',name:'Firmen-/Standortname',address:'Lieferadresse',lat:'Breitengrad',lon:'Längengrad',service:'Standardservice (Min.)',empty:'Keine passenden Kunden.',error:'Anfrage fehlgeschlagen. Vor erneutem Versuch aktualisieren.',conflict:'Doppelter Code, Limit erreicht oder Datensatz geändert. Vor erneutem Versuch aktualisieren.',saved:'Kunde gespeichert.',deleted:'Kunde gelöscht.',deleteConfirm:'Verzeichniseintrag endgültig löschen? Bereits kopierte Aufträge, Planungen und Freigaben bleiben erhalten.',add:'Zur aktuellen Planung hinzufügen',orderId:'Eindeutige Auftrags-ID für diese Lieferung',demand:'Liefermenge (nicht negativ)',invalid:'Eindeutige Auftrags-ID und gültige Menge eingeben; maximal 250 Aufträge je Planung.',added:'Auftrag in aktuelle Planung kopiert. Menge, Priorität und Zeitfenster vor Optimierung prüfen.',needPlan:'Zuerst eine Planung öffnen oder erstellen.'}
+};
+let customerCache=[],customerBusy=false,customerEditing=null,customerStatus='',customerLoaded=false;
+function ctw(key){return customerWords[lang][key]||key}
+function customerWriter(){return workspaceReady&&workspace.authenticated&&['admin','dispatcher'].includes(workspace.role)}
+function customerButton(key,fn,disabled=false){
+ const b=companyText('button',ctw(key));b.type='button';b.className='btn btn-secondary';b.disabled=disabled||customerBusy;b.onclick=fn;return b;
+}
+function customerForm(item){
+ customerEditing=item||null;
+ const values={customerCode:item?.code||'',customerName:item?.name||'',customerAddress:item?.address||'',customerLat:item?.lat??'',customerLon:item?.lon??'',customerService:(item?.service_seconds??0)/60};
+ for(const [id,value] of Object.entries(values))$(id).value=value;
+ $('customerForm').hidden=false;renderCustomers();$('customerCode').focus();
+}
+function clearCustomerForm(){
+ customerEditing=null;$('customerForm').reset();$('customerForm').hidden=true;
+}
+function renderCustomers(){
+ for(const [id,key] of Object.entries({openCustomers:'heading',customerHeading:'heading',customerNote:'note',customerSearchLabel:'search',refreshCustomers:'refresh',newCustomer:'new',customerCodeLabel:'code',customerNameLabel:'name',customerAddressLabel:'address',customerLatLabel:'lat',customerLonLabel:'lon',customerServiceLabel:'service',saveCustomer:'save',cancelCustomerEdit:'cancel'}))$(id).textContent=ctw(key);
+ $('customerFormHeading').textContent=ctw(customerEditing?'edit':'new');
+ $('customerStatus').textContent=customerStatus?ctw(customerStatus):'';
+ $('closeCustomers').disabled=customerBusy;$('refreshCustomers').disabled=customerBusy;
+ $('newCustomer').hidden=!customerWriter();$('newCustomer').disabled=customerBusy||!customerLoaded;
+ if(!customerWriter())clearCustomerForm();
+ for(const field of $('customerForm').querySelectorAll('input,button'))field.disabled=customerBusy||!customerWriter()||!customerLoaded;
+ const list=$('customerList');list.replaceChildren();
+ if(!$('customerDialog').open||!workspace.authenticated||!customerLoaded)return;
+ const q=$('customerSearch').value.trim().toLocaleLowerCase();
+ for(const item of customerCache.filter(x=>[x.code,x.name,x.address].some(v=>v.toLocaleLowerCase().includes(q)))){
+  const row=document.createElement('div');row.className='history-card';row.dataset.customerId=item.id;
+  const info=document.createElement('div');info.append(companyText('strong',item.code+' · '+item.name),companyText('p',item.address),companyText('small',item.lat+', '+item.lon+' · '+(item.service_seconds/60)+' min'));
+  row.append(info);
+  if(customerWriter())row.append(customerButton('edit',()=>customerForm(item)),customerButton('remove',()=>deleteCustomer(item)),customerButton('add',()=>copyCustomer(item),!scenario||computeBusy));
+  list.append(row);
+ }
+ if(!list.children.length)list.append(companyText('p',ctw('empty')));
+}
+async function customerRequest(path='',options={}){
+ const response=await fetch('/api/v1/customers'+path,{cache:'no-store',...options});
+ if(!response.ok){const e=Error('Customer request');e.status=response.status;throw e}
+ return response.status===204?null:response.json();
+}
+async function loadCustomers(){
+ const items=await customerRequest();
+ if(!Array.isArray(items))throw Error('Directory response');
+ customerCache=items;customerLoaded=true;
+}
+async function customerAction(fn){
+ if(customerBusy)return;
+ customerBusy=true;customerStatus='';renderCustomers();
+ try{await fn()}catch(e){customerCache=[];customerLoaded=false;clearCustomerForm();customerStatus=e.status===409?'conflict':'error'}
+ finally{customerBusy=false;renderCustomers()}
+}
+function deleteCustomer(item){
+ if(!customerWriter()||customerBusy||!confirm(ctw('deleteConfirm')))return;
+ customerAction(async()=>{await customerRequest('/'+encodeURIComponent(item.id)+'?revision='+item.revision,{method:'DELETE'});clearCustomerForm();await loadCustomers();customerStatus='deleted'});
+}
+function copyCustomer(item){
+ if(!customerWriter()||customerBusy||!customerLoaded||computeBusy)return;
+ if(!scenario){customerStatus='needPlan';renderCustomers();return}
+ const rawId=prompt(ctw('orderId'),item.code);if(rawId===null)return;
+ const rawDemand=prompt(ctw('demand'),'1');if(rawDemand===null)return;
+ const id=rawId.trim(),demand=Number(rawDemand);
+ if(!id||id.length>120||!rawDemand.trim()||!Number.isFinite(demand)||demand<0||scenario.orders.length>=250||scenario.orders.some(o=>o.id===id)){
+  customerStatus='invalid';renderCustomers();return;
+ }
+ const draft=draftSnapshot();
+ draft.orders.push({id,lat:item.lat,lon:item.lon,demand,service_seconds:item.service_seconds,earliest_seconds:null,latest_seconds:null,priority:0});
+ setScenario(draft,true);customerStatus='added';renderCustomers();
+}
+$('customerForm').onsubmit=e=>{
+ e.preventDefault();if(!customerWriter()||customerBusy||!customerLoaded)return;
+ const item=customerEditing;
+ const payload={code:$('customerCode').value.trim(),name:$('customerName').value.trim(),address:$('customerAddress').value.trim(),lat:Number($('customerLat').value),lon:Number($('customerLon').value),service_seconds:Number($('customerService').value)*60};
+ if(item)payload.revision=item.revision;
+ customerAction(async()=>{
+  await customerRequest(item?'/'+encodeURIComponent(item.id):'',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  clearCustomerForm();await loadCustomers();customerStatus='saved';
+ });
+};
+$('openCustomers').onclick=()=>{
+ if(!workspaceReady||!workspace.authenticated||customerBusy)return;
+ customerCache=[];customerLoaded=false;customerStatus='';$('customerSearch').value='';clearCustomerForm();
+ $('customerDialog').showModal();customerAction(loadCustomers);
+};
+$('closeCustomers').onclick=()=>{if(!customerBusy)$('customerDialog').close()};
+$('customerDialog').addEventListener('cancel',e=>{if(customerBusy)e.preventDefault()});
+$('customerDialog').addEventListener('close',()=>{customerCache=[];customerLoaded=false;customerStatus='';clearCustomerForm();$('customerList').replaceChildren();$('customerSearch').value=''});
+$('refreshCustomers').onclick=()=>{clearCustomerForm();customerAction(loadCustomers)};
+$('newCustomer').onclick=()=>{if(customerWriter()&&customerLoaded&&!customerBusy)customerForm(null)};
+$('cancelCustomerEdit').onclick=()=>{clearCustomerForm();renderCustomers()};
+$('customerSearch').oninput=renderCustomers;
 const insightWords={
  de:{heading:'Kennzahlen',intro:'Auswertung der letzten gespeicherten Optimierungsversuche (max. 25). Keine tatsächlich gefahrenen Touren.',comparison:'Streckenvergleich',compareNote:'Nur vollständig bediente, modelliert machbare Pläne mit positiver Startstrecke. Vergleich mit der Startlösung des Solvers, nicht mit früher gefahrenen Touren. Mehrfachberechnungen können denselben Auftrag enthalten.',cost:'Kostenannahmen',costNote:'Nur für die aktuelle vollständige, machbare Berechnung. Annahmen gelten bis zum Neuladen der Seite. Keine Fixkosten, Steuern oder Abonnementkosten enthalten.',rate:'Variable Fahrzeugkosten (€/km)',repeat:'Wiederholungen pro Monat (1–31)',onboarding:'Erste Schritte',onboardNote:'Checkliste für die aktuelle Planung und gespeicherte Aktivitäten.',attempts:'Gespeicherte Versuche',full:'Vollständig bedient & machbar',other:'Nicht vollständig oder nicht machbar',unknown:'Unbekannter Status',excluded:'Vom Streckenvergleich ausgeschlossen',runtime:'Median Rechenzeit (ms)',osrm:'OSRM-Matrix',fallback:'Offline-Schätzung',count:'Vergleichbare Versuche',initial:'Startlösung',optimized:'Optimierte Strecke',change:'Modellierte Streckenänderung (Ersparnis)',empty:'Keine vergleichbaren Versuche',noData:'Noch keine Auswertung geladen',noEstimate:'Keine belastbare Modellschätzung für den aktuellen Plan',enter:'Eigene Kosten und Wiederholungen eingeben',perPlan:'Pro Berechnung',monthly:'Modelliert pro Monat',estimate:'Schätzung, keine realisierte Ersparnis',orders:'Aufträge im aktuellen Plan',fleet:'Fahrzeug im aktuellen Plan',profile:'Flottenprofil gespeichert',draft:'Plan gespeichert',run:'Vollständige machbare Berechnung gespeichert',done:'Erledigt',todo:'Offen',refresh:'Aktualisieren',error:'Auswertung konnte nicht geladen werden',close:'Schließen'},
  en:{heading:'Business insights',intro:'Analysis of the most recent retained optimization attempts (up to 25). Not actual driven routes.',comparison:'Distance comparison',compareNote:'Only fully served, modeled-feasible plans with a positive initial distance. Compared with the solver initial solution, not previously driven routes. Repeated calculations may include the same orders.',cost:'Cost assumptions',costNote:'For the current complete, feasible calculation only. Assumptions last until page reload. Excludes fixed costs, taxes and subscription charges.',rate:'Variable vehicle cost (€/km)',repeat:'Repetitions per month (1–31)',onboarding:'Getting started',onboardNote:'Checklist based on the current plan and saved activity.',attempts:'Retained attempts',full:'Fully served & feasible',other:'Incomplete or infeasible',unknown:'Unknown outcome',excluded:'Excluded from distance comparison',runtime:'Median solve time (ms)',osrm:'OSRM matrix',fallback:'Offline estimate',count:'Comparable attempts',initial:'Initial solution',optimized:'Optimized distance',change:'Modeled distance change (saving)',empty:'No comparable attempts',noData:'No insights loaded yet',noEstimate:'No valid modeled estimate for the current plan',enter:'Enter your own costs and repetitions',perPlan:'Per calculation',monthly:'Modeled per month',estimate:'Estimate, not realized savings',orders:'Orders in the current plan',fleet:'Vehicle in the current plan',profile:'Fleet profile saved',draft:'Plan saved',run:'Complete feasible calculation saved',done:'Done',todo:'To do',refresh:'Refresh',error:'Could not load insights',close:'Close'}
