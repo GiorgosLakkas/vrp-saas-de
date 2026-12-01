@@ -1043,3 +1043,56 @@ def test_booking_allocation_cross_backend(backend,tmp_path):
     assert json.loads(path.read_text())["delivery_order_allocations"][0]["dispatch_id"]==winner["id"]
     platform_admin.set_active(owner,False,operator_label="test")
     assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["delivery_order_allocations"]==1
+
+
+def test_booking_outcome_and_retry_cross_backend(backend,tmp_path):
+    import json
+    from datetime import date
+    from fastapi import HTTPException
+    from app.api.customers import CustomerCreate
+    from app.api.delivery_orders import DeliveryOrderCreate,BookingFollowup
+    from app.api.dispatch import DispatchRelease
+    from app.api.drivers import DeliveryEvent
+    from app.services import auth,customers,delivery_orders,dispatch,drivers,execution,data_lifecycle as privacy,platform_admin
+    from test_dispatch import seed
+    owner=auth.create_organization("Reconciliation company")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    c=customers.create(actor,CustomerCreate(code="A",name="Bakery",address="Test",lat=48.14,lon=11.59,service_seconds=60))
+    item=delivery_orders.create(actor,DeliveryOrderCreate(customer_id=c["id"],reference="A",
+                                delivery_date=date(2026,12,1),demand=3))
+    command,_,_=seed(owner)
+    release=dispatch.release(actor,DispatchRelease.model_validate({
+        **command,"booking_allocations":[{"order_id":item["id"],"booking_revision":1}]}))
+    driver=drivers.create_driver(actor,"Driver")
+    access=auth.digest(drivers.issue_credential(actor,driver["id"],7)["token"])
+    assignment=drivers.assign(actor,release["id"],"V1",driver["id"],1)
+    event=execution.report(access,assignment["id"],DeliveryEvent(
+        stop_sequence=1,expected_version=0,status="failed",reason="customer_closed",request_key="reconcile-event-key-001"))
+    def retry(reference):
+        try:
+            return delivery_orders.followup(actor,item["id"],BookingFollowup(
+                action="retry_created",confirm_reviewed=True,confirm_not_delivered=True,
+                reference=reference,delivery_date=date(2026,12,2)))
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(retry,["A-R1","A-R2"]))
+    assert sum(x is None for x in results)==1
+    winner=next(x for x in results if x is not None)
+    assert retry(winner["retry_reference"])==winner
+    dispatch.cancel(actor,release["id"],1)
+    with storage.connect() as db:
+        db.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    original=delivery_orders.list_orders(actor,date(2026,12,1))[0]
+    assert original["outcome"]["event_id"]==event["id"]
+    assert original["followup"]==winner
+    path=tmp_path/"reconciliation-export.json"
+    privacy.export_company(owner,path)
+    exported=json.loads(path.read_text())
+    assert exported["delivery_order_outcomes"][0]["outcome"]=="failed"
+    assert exported["delivery_order_followups"]==[winner]
+    platform_admin.set_active(owner,False,operator_label="test")
+    removed=privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]
+    assert removed["delivery_order_outcomes"]==removed["delivery_order_followups"]==1

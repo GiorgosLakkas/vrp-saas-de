@@ -1,9 +1,9 @@
 """Persistent delivery booking API, distinct from solver jobs and dispatch events."""
 from datetime import date
-from typing import Optional
+from typing import Optional, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.services import delivery_orders
 from app.services.auth import Principal, principal
@@ -65,3 +65,28 @@ def cancel_order(order_id:str,body:Revision,actor:Principal=Depends(principal)):
 def delete_order(order_id:str,revision:int=Query(ge=1),actor:Principal=Depends(principal)):
     delivery_orders.delete(actor,order_id,revision)
     return Response(status_code=204)
+
+
+class BookingFollowup(BaseModel):
+    model_config=ConfigDict(extra="forbid",str_strip_whitespace=True)
+    action:Literal["retry_created","closed_no_retry"]
+    confirm_reviewed:StrictBool
+    confirm_not_delivered:StrictBool=False
+    delivery_date:date|None=None
+    reference:str|None=Field(default=None,min_length=1,max_length=80,pattern=r"^[A-Za-z0-9_-]+$")
+
+    @model_validator(mode="after")
+    def review(self):
+        if not self.confirm_reviewed:
+            raise ValueError("Dispatcher review confirmation required")
+        if self.action=="retry_created":
+            if not self.confirm_not_delivered or self.delivery_date is None or self.reference is None:
+                raise ValueError("Verified nondelivery, retry date and new reference required")
+        elif self.confirm_not_delivered or self.delivery_date is not None or self.reference is not None:
+            raise ValueError("Closure without retry cannot assert nondelivery or specify retry fields")
+        return self
+
+
+@router.post("/{order_id}/follow-up",status_code=201)
+def follow_up(order_id:str,body:BookingFollowup,actor:Principal=Depends(principal)):
+    return delivery_orders.followup(actor,order_id,body)

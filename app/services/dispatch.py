@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.routes import BREAK_REVIEW_ADVISORY, OptimizationRequest
-from app.services import lifecycle, planning, storage, booking_allocations
+from app.services import lifecycle, planning, storage, booking_allocations, booking_outcomes
 
 MAX_RELEASES = 1000
 SUMMARY = ("id","source_run_id","scenario_id","scenario_revision","delivery_date",
@@ -255,7 +255,9 @@ def cancel(actor,dispatch_id,revision):
         row=_find(db,owner,dispatch_id)
         if row["revision"]!=revision or row["status"]!="released":
             raise HTTPException(409,"Dispatch changed; reload before cancelling")
+        now=_now()
         db.execute("""UPDATE dispatches SET status='cancelled',revision=revision+1,
                       cancelled_at=?,cancelled_by=? WHERE organization_id=? AND id=? AND revision=?""",
-                   (_now(),actor.account_id,owner,dispatch_id,revision))
+                   (now,actor.account_id,owner,dispatch_id,revision))
+        booking_outcomes.record_cancellation(db,owner,dispatch_id,now)
         return _detail(_find(db,owner,dispatch_id))

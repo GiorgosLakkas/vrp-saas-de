@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.services import customers, dispatch, drivers, lifecycle, storage, booking_allocations
+from app.services import customers, dispatch, drivers, lifecycle, storage, booking_allocations, booking_outcomes
 
 MAX_ORDERS = 10000
 MAX_PER_DATE = 250
@@ -43,8 +43,9 @@ def list_orders(actor,delivery_date):
                LEFT JOIN dispatches d ON d.organization_id=a.organization_id AND d.id=a.dispatch_id
                WHERE a.organization_id=? AND o.delivery_date=?""",
             (owner,delivery_date.isoformat())).fetchall()}
-        return [dict(_public(row),allocation=links[row["id"]]) if row["id"] in links else _public(row)
-                for row in rows]
+        items=[dict(_public(row),allocation=links[row["id"]]) if row["id"] in links else _public(row)
+               for row in rows]
+        return booking_outcomes.decorate_ledger(db,owner,delivery_date.isoformat(),items)
 
 
 def _date_limit(db,owner,day,exclude=""):
@@ -122,5 +123,54 @@ def delete(actor,order_id,revision):
         lifecycle.begin_write(db)
         owner=dispatch._writer(db,actor)
         _current(db,owner,order_id,revision,"cancelled")
+        booking_outcomes.require_retry_deletable(db,owner,order_id)
         db.execute("DELETE FROM delivery_orders WHERE organization_id=? AND id=? AND revision=?",
                    (owner,order_id,revision))
+
+
+def followup(actor,order_id,body):
+    """One explicit, immutable follow-up per unsuccessful or unresolved allocation."""
+    with storage.connect() as db:
+        lifecycle.begin_write(db)
+        owner=dispatch._writer(db,actor)
+        parent=_find(db,owner,order_id)
+        day=body.delivery_date.isoformat() if body.delivery_date is not None else None
+        existing=booking_outcomes.followup_row(db,owner,order_id)
+        if existing is not None:
+            if (existing["action"]!=body.action or existing["retry_reference"]!=body.reference
+                    or existing["retry_date"]!=day):
+                raise HTTPException(409,"A different follow-up is already recorded")
+            return booking_outcomes.public_followup(existing)
+        outcome=db.execute("SELECT outcome FROM delivery_order_outcomes WHERE organization_id=? AND order_id=?",
+                           (owner,order_id)).fetchone()
+        if outcome is None or outcome["outcome"] not in ("failed","skipped","cancelled_unresolved"):
+            raise HTTPException(409,"An unsuccessful or unresolved allocated delivery is required")
+        retry_id=None
+        now=dispatch._now()
+        if body.action=="retry_created":
+            if day<=parent["delivery_date"]:
+                raise HTTPException(409,"Retry date must be later than original delivery date")
+            count=db.execute("SELECT COUNT(*) AS n FROM delivery_orders WHERE organization_id=?",
+                             (owner,)).fetchone()["n"]
+            if count>=MAX_ORDERS:
+                raise HTTPException(409,"Delivery order directory limit reached")
+            _date_limit(db,owner,day)
+            if db.execute("SELECT id FROM delivery_orders WHERE organization_id=? AND reference=?",
+                          (owner,body.reference)).fetchone():
+                raise HTTPException(409,"Delivery reference already exists")
+            retry_id=uuid4().hex
+            # Copy the historical destination, even if the customer directory
+            # entry was subsequently edited or removed. Review before dispatch.
+            db.execute("""INSERT INTO delivery_orders
+                (id,organization_id,reference,customer_id,customer_code,customer_name,customer_address,
+                 lat,lon,delivery_date,demand,service_seconds,earliest_seconds,latest_seconds,priority,
+                 status,revision,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',1,?,?)""",
+                (retry_id,owner,body.reference,parent["customer_id"],parent["customer_code"],parent["customer_name"],
+                 parent["customer_address"],parent["lat"],parent["lon"],day,parent["demand"],parent["service_seconds"],
+                 parent["earliest_seconds"],parent["latest_seconds"],parent["priority"],now,now))
+        db.execute("""INSERT INTO delivery_order_followups
+            (order_id,organization_id,actor_id,action,retry_order_id,retry_reference,retry_date,recorded_at)
+            VALUES (?,?,?,?,?,?,?,?)""",
+            (order_id,owner,actor.account_id,body.action,retry_id,body.reference,day,now))
+        return booking_outcomes.public_followup(booking_outcomes.followup_row(db,owner,order_id))

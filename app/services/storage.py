@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -430,6 +430,68 @@ def _migrate(db):
         """)
         db.execute("CREATE INDEX order_allocations_owner_idx ON delivery_order_allocations(organization_id,dispatch_id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (18,))
+    if 19 not in versions:
+        db.execute("CREATE UNIQUE INDEX allocations_owner_order_idx ON delivery_order_allocations(organization_id,order_id)")
+        db.execute("""
+            CREATE TABLE delivery_order_outcomes (
+                order_id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                outcome TEXT NOT NULL CHECK(outcome IN ('delivered','failed','skipped','cancelled_unresolved')),
+                event_id TEXT UNIQUE,
+                reason TEXT,
+                handoff_method TEXT,
+                recorded_at TEXT NOT NULL,
+                CHECK((outcome='cancelled_unresolved' AND event_id IS NULL) OR
+                      (outcome<>'cancelled_unresolved' AND event_id IS NOT NULL)),
+                FOREIGN KEY(organization_id,order_id)
+                    REFERENCES delivery_order_allocations(organization_id,order_id)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE delivery_order_followups (
+                order_id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                actor_id TEXT NOT NULL,
+                action TEXT NOT NULL CHECK(action IN ('retry_created','closed_no_retry')),
+                retry_order_id TEXT UNIQUE,
+                retry_reference TEXT,
+                retry_date TEXT,
+                recorded_at TEXT NOT NULL,
+                CHECK((action='retry_created' AND retry_order_id IS NOT NULL AND retry_reference IS NOT NULL AND retry_date IS NOT NULL) OR
+                      (action='closed_no_retry' AND retry_order_id IS NULL AND retry_reference IS NULL AND retry_date IS NULL)),
+                FOREIGN KEY(organization_id,order_id)
+                    REFERENCES delivery_order_allocations(organization_id,order_id),
+                FOREIGN KEY(organization_id,retry_order_id)
+                    REFERENCES delivery_orders(organization_id,id),
+                FOREIGN KEY(organization_id,actor_id)
+                    REFERENCES accounts(organization_id,id)
+            )
+        """)
+        db.execute("CREATE INDEX order_outcomes_owner_idx ON delivery_order_outcomes(organization_id,order_id)")
+        db.execute("CREATE INDEX order_followups_owner_idx ON delivery_order_followups(organization_id,order_id)")
+        # Recover only exact previously approved allocation links. Never infer
+        # an outcome from a matching reference alone or an archived release.
+        db.execute("""
+            INSERT INTO delivery_order_outcomes
+                (order_id,organization_id,outcome,event_id,reason,handoff_method,recorded_at)
+            SELECT a.order_id,a.organization_id,e.status,e.id,e.reason,t.method,e.recorded_at
+            FROM delivery_order_allocations a
+            JOIN delivery_events e ON e.organization_id=a.organization_id AND e.dispatch_id=a.dispatch_id
+                AND e.vehicle_id=a.vehicle_id AND e.stop_sequence=a.stop_sequence AND e.order_id=a.reference
+            LEFT JOIN delivery_attestations t ON t.organization_id=e.organization_id AND t.event_id=e.id
+            WHERE e.status IN ('delivered','failed','skipped')
+        """)
+        db.execute("""
+            INSERT INTO delivery_order_outcomes
+                (order_id,organization_id,outcome,recorded_at)
+            SELECT a.order_id,a.organization_id,'cancelled_unresolved',d.cancelled_at
+            FROM delivery_order_allocations a
+            JOIN dispatches d ON d.organization_id=a.organization_id AND d.id=a.dispatch_id
+            WHERE d.status='cancelled' AND d.cancelled_at IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM delivery_order_outcomes o WHERE o.order_id=a.order_id
+                  AND o.organization_id=a.organization_id)
+        """)
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (19,))
     db.raw.commit()
 
 

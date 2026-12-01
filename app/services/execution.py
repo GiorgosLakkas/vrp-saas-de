@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.services import dispatch, drivers, lifecycle, storage, execution_timing, exception_review, location_share, notification_drafts
+from app.services import dispatch, drivers, lifecycle, storage, execution_timing, exception_review, location_share, notification_drafts, booking_outcomes
 
 STATUSES=("pending","arrived","delivered","failed","skipped")
 TERMINAL=frozenset(("delivered","failed","skipped"))
@@ -152,8 +152,10 @@ def report(access,assignment_id,body):
         if method is not None:
             db.execute("INSERT INTO delivery_attestations(event_id,organization_id,method) VALUES (?,?,?)",
                        (event_id,owner,method))
-        return _reported_event(db.execute("SELECT * FROM delivery_events WHERE id=? AND organization_id=?",
-                                          (event_id,owner)).fetchone(),method)
+        event=db.execute("SELECT * FROM delivery_events WHERE id=? AND organization_id=?",
+                         (event_id,owner)).fetchone()
+        booking_outcomes.record_terminal(db,owner,event,method)
+        return _reported_event(event,method)
 
 
 def company_progress(actor,dispatch_id,include_timing=False,include_decisions=False,include_locations=False,include_attestations=False,include_notifications=False):
