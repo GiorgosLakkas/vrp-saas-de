@@ -78,6 +78,7 @@ Docker uses a separate database volume unless explicitly configured.
 - [Sprint 18A: customer directory](docs/SPRINT18A.md)
 - [Sprint 18B: dated delivery orders](docs/SPRINT18B.md)
 - [Sprint 18C: driver handoff attestations](docs/SPRINT18C.md)
+- [Sprint 18D: temporary offline delivery reports](docs/SPRINT18D.md)
 
 Do not use disposable test TLS certificates, test credentials or the
 development Compose defaults for a public deployment. Never commit real
