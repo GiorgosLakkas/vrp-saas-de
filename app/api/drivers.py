@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.services import drivers, auth, execution, exception_review, location_share
+from app.services import drivers, auth, execution, exception_review, location_share, notification_drafts
 from app.services.auth import Principal, principal
 
 management_router=APIRouter(prefix="/api/v1",tags=["driver management"],dependencies=[Depends(principal)])
@@ -141,11 +141,11 @@ def report_delivery(assignment_id:str,body:DeliveryEvent,digest=Depends(drivers.
 
 
 @management_router.get("/dispatches/{dispatch_id}/progress")
-def dispatch_progress(dispatch_id:str,include_timing:bool=False,include_decisions:bool=False,include_locations:bool=False,include_attestations:bool=False,
+def dispatch_progress(dispatch_id:str,include_timing:bool=False,include_decisions:bool=False,include_locations:bool=False,include_attestations:bool=False,include_notifications:bool=False,
                       actor:Principal=Depends(principal)):
     return execution.company_progress(actor,dispatch_id,include_timing=include_timing,
                                       include_decisions=include_decisions,include_locations=include_locations,
-                                      include_attestations=include_attestations)
+                                      include_attestations=include_attestations,include_notifications=include_notifications)
 
 
 class ExceptionDecision(BaseModel):
@@ -173,3 +173,22 @@ def share_location(assignment_id:str,body:LocationCheckin,digest=Depends(drivers
 @driver_router.delete("/routes/{assignment_id}/location")
 def withdraw_location(assignment_id:str,digest=Depends(drivers.driver_token)):
     return location_share.withdraw(digest,assignment_id)
+
+
+class NotificationApproval(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    language:Literal["de","en"]
+    template_version:int=Field(ge=1,strict=True)
+    message:str=Field(min_length=1,max_length=1000)
+
+
+@management_router.get("/dispatches/{dispatch_id}/events/{event_id}/notification-preview")
+def notification_preview(dispatch_id:str,event_id:str,language:Literal["de","en"],
+                         actor:Principal=Depends(principal)):
+    return notification_drafts.preview(actor,dispatch_id,event_id,language)
+
+
+@management_router.post("/dispatches/{dispatch_id}/events/{event_id}/notification-draft",status_code=201)
+def approve_notification(dispatch_id:str,event_id:str,body:NotificationApproval,
+                         actor:Principal=Depends(principal)):
+    return notification_drafts.approve(actor,dispatch_id,event_id,body)

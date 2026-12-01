@@ -964,3 +964,43 @@ def test_delivery_attestation_cross_backend(backend,tmp_path):
         db.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
     privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
     assert privacy.inspect(owner)["row_counts"]["delivery_attestations"]==0
+
+
+def test_notification_draft_cross_backend(backend,tmp_path):
+    import json
+    from fastapi import HTTPException
+    from app.api.dispatch import DispatchRelease
+    from app.api.drivers import DeliveryEvent,NotificationApproval
+    from app.services import auth,dispatch,drivers,execution,notification_drafts,data_lifecycle as privacy
+    from test_dispatch import seed
+    owner=auth.create_organization("Notification company")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    driver=drivers.create_driver(actor,"Driver")
+    access=auth.digest(drivers.issue_credential(actor,driver["id"],7)["token"])
+    release_command,_,_=seed(owner)
+    release=dispatch.release(actor,DispatchRelease.model_validate(release_command))
+    assignment=drivers.assign(actor,release["id"],"V1",driver["id"],1)
+    event=execution.report(access,assignment["id"],DeliveryEvent(
+        stop_sequence=1,expected_version=0,status="delivered",request_key="notify-event-key-001"))
+    def approve(language):
+        body=NotificationApproval(language=language,template_version=1,
+            message=notification_drafts.TEMPLATES[language]["delivered"])
+        try:
+            return notification_drafts.approve(actor,release["id"],event["id"],body)
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(approve,["en","de"]))
+    assert sum(x is None for x in results)==1
+    winner=next(x for x in results if x is not None)
+    assert approve(winner["language"])==winner
+    path=tmp_path/"notification-export.json"
+    privacy.export_company(owner,path)
+    assert json.loads(path.read_text())["delivery_notification_drafts"]==[winner]
+    assert privacy.inspect(owner)["row_counts"]["delivery_notification_drafts"]==1
+    dispatch.cancel(actor,release["id"],1)
+    with storage.connect() as db:
+        db.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    assert privacy.inspect(owner)["row_counts"]["delivery_notification_drafts"]==0
