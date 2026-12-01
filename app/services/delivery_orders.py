@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.services import customers, dispatch, drivers, lifecycle, storage
+from app.services import customers, dispatch, drivers, lifecycle, storage, booking_allocations
 
 MAX_ORDERS = 10000
 MAX_PER_DATE = 250
@@ -35,7 +35,16 @@ def list_orders(actor,delivery_date):
             raise HTTPException(403,"Active company account required")
         rows=db.execute("""SELECT * FROM delivery_orders WHERE organization_id=? AND delivery_date=?
                            ORDER BY reference,id""",(owner,delivery_date.isoformat())).fetchall()
-        return [_public(row) for row in rows]
+        links={row["order_id"]:dict(row) for row in db.execute(
+            """SELECT a.order_id,a.dispatch_id,a.vehicle_id,a.stop_sequence,a.booking_revision,
+                      a.allocated_at,d.status AS dispatch_status
+               FROM delivery_order_allocations a
+               JOIN delivery_orders o ON o.organization_id=a.organization_id AND o.id=a.order_id
+               LEFT JOIN dispatches d ON d.organization_id=a.organization_id AND d.id=a.dispatch_id
+               WHERE a.organization_id=? AND o.delivery_date=?""",
+            (owner,delivery_date.isoformat())).fetchall()}
+        return [dict(_public(row),allocation=links[row["id"]]) if row["id"] in links else _public(row)
+                for row in rows]
 
 
 def _date_limit(db,owner,day,exclude=""):
@@ -75,6 +84,7 @@ def create(actor,body):
 
 def _current(db,owner,order_id,revision,status):
     row=_find(db,owner,order_id)
+    booking_allocations.require_unallocated(db,owner,order_id)
     if row["revision"]!=revision or row["status"]!=status:
         raise HTTPException(409,"Delivery order changed or has incompatible status")
     return row

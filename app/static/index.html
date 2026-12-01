@@ -261,6 +261,7 @@ body{background:#fff!important;color:#000;font:11pt Arial,sans-serif}
 <button id="releasePreview" class="btn btn-secondary" type="button"></button>
 <section id="releaseReview" hidden><div id="releasePreviewDetails"></div>
 <div class="input-grid"><label><span class="form-label" id="releaseDateLabel"></span><input id="releaseDate" type="date" class="field"></label><label><span class="form-label" id="releaseShiftLabel"></span><input id="releaseShift" type="time" class="field"></label></div>
+<button id="reviewBookingLinks" type="button" class="btn btn-secondary"></button><div id="bookingLinkReview" class="section-note"></div>
 <label class="check-row" id="releaseBreakPanel" hidden><input id="releaseBreak" type="checkbox"><span id="releaseBreakLabel"></span></label>
 <label class="check-row"><input id="releaseConfirm" type="checkbox"><span id="releaseConfirmLabel"></span></label>
 <button id="releaseSubmit" class="btn btn-primary" type="button"></button></section>
@@ -962,8 +963,8 @@ $('newCustomer').onclick=()=>{if(customerWriter()&&customerLoaded&&!customerBusy
 $('cancelCustomerEdit').onclick=()=>{clearCustomerForm();renderCustomers()};
 $('customerSearch').oninput=renderCustomers;
 const ledgerWords={
- en:{heading:'Delivery orders',note:'Dated bookings, not live delivery outcomes. Customer details are copied when booked. Editing or cancelling a booking does not change existing plans or dispatched routes. Time windows are minutes after the intended shift start.',date:'Delivery date',refresh:'Load date',new:'New booking',edit:'Edit',cancel:'Cancel booking',remove:'Delete cancelled booking',save:'Save booking',back:'Discard edit',customer:'Customer',ref:'Unique order reference',demand:'Quantity',service:'Service minutes (blank = default / unchanged)',earliest:'Earliest (min)',latest:'Latest (min)',priority:'Priority (0–100)',open:'Open',cancelled:'Cancelled',empty:'No bookings for this date.',copy:'Copy open orders to plan',copyConfirm:'Append these open bookings to the current plan? Review delivery date and windows; this does not release or reserve orders.',copyInvalid:'Open a plan first. Existing order references must not overlap; maximum 250 orders.',copied:'Bookings copied into the unsaved plan.',saved:'Booking saved.',removed:'Booking deleted.',canceled:'Booking cancelled.',confirmCancel:'Cancel this booking? Existing plans and driver instructions remain unchanged.',confirmDelete:'Permanently delete this cancelled booking? Historical plans and backups are unchanged.',error:'Request failed. Reload date before retrying.',conflict:'Duplicate reference, limit or revision conflict. Reload date.',noCustomers:'Create a customer first.'},
- de:{heading:'Lieferaufträge',note:'Datierte Buchungen, keine Live-Lieferstatus. Kundendaten werden bei Buchung kopiert. Änderungen oder Stornierung ändern keine vorhandenen Planungen oder freigegebenen Touren. Zeitfenster in Minuten nach vorgesehenem Schichtbeginn.',date:'Liefertag',refresh:'Tag laden',new:'Neue Buchung',edit:'Bearbeiten',cancel:'Buchung stornieren',remove:'Stornierte Buchung löschen',save:'Buchung speichern',back:'Bearbeitung verwerfen',customer:'Kunde',ref:'Eindeutige Auftragsreferenz',demand:'Menge',service:'Service (Min., leer = Standard / unverändert)',earliest:'Frühestens (Min.)',latest:'Spätestens (Min.)',priority:'Priorität (0–100)',open:'Offen',cancelled:'Storniert',empty:'Keine Buchungen für diesen Tag.',copy:'Offene Aufträge in Planung kopieren',copyConfirm:'Offene Buchungen zur aktuellen Planung hinzufügen? Liefertag und Zeitfenster prüfen; keine Freigabe oder Reservierung.',copyInvalid:'Zuerst Planung öffnen. Keine doppelten Referenzen; maximal 250 Aufträge.',copied:'Buchungen in ungespeicherte Planung kopiert.',saved:'Buchung gespeichert.',removed:'Buchung gelöscht.',canceled:'Buchung storniert.',confirmCancel:'Buchung stornieren? Vorhandene Planungen und Fahreranweisungen bleiben unverändert.',confirmDelete:'Stornierte Buchung endgültig löschen? Historische Planungen und Sicherungen bleiben unverändert.',error:'Anfrage fehlgeschlagen. Tag erneut laden.',conflict:'Doppelte Referenz, Limit oder Versionskonflikt. Tag erneut laden.',noCustomers:'Zuerst einen Kunden anlegen.'}
+ en:{heading:'Delivery orders',note:'Dated bookings, not live delivery outcomes. Customer details are copied when booked. Editing or cancelling a booking does not change existing plans or dispatched routes. Time windows are minutes after the intended shift start.',date:'Delivery date',refresh:'Load date',new:'New booking',edit:'Edit',cancel:'Cancel booking',remove:'Delete cancelled booking',save:'Save booking',back:'Discard edit',customer:'Customer',ref:'Unique order reference',demand:'Quantity',service:'Service minutes (blank = default / unchanged)',earliest:'Earliest (min)',latest:'Latest (min)',priority:'Priority (0–100)',open:'Open',cancelled:'Cancelled',empty:'No bookings for this date.',copy:'Copy open orders to plan',copyConfirm:'Append these open bookings to the current plan? Review delivery date and windows; this does not release or reserve orders.',copyInvalid:'Open a plan first. Existing order references must not overlap; maximum 250 orders.',copied:'Bookings copied into the unsaved plan.',saved:'Booking saved.',removed:'Booking deleted.',canceled:'Booking cancelled.',confirmCancel:'Cancel this booking? Existing plans and driver instructions remain unchanged.',confirmDelete:'Permanently delete this cancelled booking? Historical plans and backups are unchanged.',error:'Request failed. Reload date before retrying.',conflict:'Duplicate reference, limit or revision conflict. Reload date.',noCustomers:'Create a customer first.',allocated:'Allocated — locked pending reconciliation'},
+ de:{heading:'Lieferaufträge',note:'Datierte Buchungen, keine Live-Lieferstatus. Kundendaten werden bei Buchung kopiert. Änderungen oder Stornierung ändern keine vorhandenen Planungen oder freigegebenen Touren. Zeitfenster in Minuten nach vorgesehenem Schichtbeginn.',date:'Liefertag',refresh:'Tag laden',new:'Neue Buchung',edit:'Bearbeiten',cancel:'Buchung stornieren',remove:'Stornierte Buchung löschen',save:'Buchung speichern',back:'Bearbeitung verwerfen',customer:'Kunde',ref:'Eindeutige Auftragsreferenz',demand:'Menge',service:'Service (Min., leer = Standard / unverändert)',earliest:'Frühestens (Min.)',latest:'Spätestens (Min.)',priority:'Priorität (0–100)',open:'Offen',cancelled:'Storniert',empty:'Keine Buchungen für diesen Tag.',copy:'Offene Aufträge in Planung kopieren',copyConfirm:'Offene Buchungen zur aktuellen Planung hinzufügen? Liefertag und Zeitfenster prüfen; keine Freigabe oder Reservierung.',copyInvalid:'Zuerst Planung öffnen. Keine doppelten Referenzen; maximal 250 Aufträge.',copied:'Buchungen in ungespeicherte Planung kopiert.',saved:'Buchung gespeichert.',removed:'Buchung gelöscht.',canceled:'Buchung storniert.',confirmCancel:'Buchung stornieren? Vorhandene Planungen und Fahreranweisungen bleiben unverändert.',confirmDelete:'Stornierte Buchung endgültig löschen? Historische Planungen und Sicherungen bleiben unverändert.',error:'Anfrage fehlgeschlagen. Tag erneut laden.',conflict:'Doppelte Referenz, Limit oder Versionskonflikt. Tag erneut laden.',noCustomers:'Zuerst einen Kunden anlegen.',allocated:'Zugeordnet — bis zur Klärung gesperrt'}
 };
 let ledgerItems=[],ledgerCustomers=[],ledgerDate='',ledgerBusy=false,ledgerReady=false,ledgerEditing=null,ledgerStatus='';
 function lw(k){return ledgerWords[lang][k]||k}
@@ -978,7 +979,7 @@ function renderDeliveryOrders(){
  $('closeDeliveryOrders').disabled=ledgerBusy;$('deliveryOrderDate').disabled=ledgerBusy;
  $('refreshDeliveryOrders').disabled=ledgerBusy;
  $('newDeliveryOrder').hidden=!writer;$('newDeliveryOrder').disabled=ledgerBusy||!current;
- $('copyDeliveryOrders').hidden=!writer;$('copyDeliveryOrders').disabled=ledgerBusy||!current||!scenario||computeBusy||!ledgerItems.some(x=>x.status==='open');
+ $('copyDeliveryOrders').hidden=!writer;$('copyDeliveryOrders').disabled=ledgerBusy||!current||!scenario||computeBusy||!ledgerItems.some(x=>x.status==='open'&&!x.allocation);
  if(!writer)clearBooking();
  for(const el of $('deliveryBookingForm').querySelectorAll('input,select,button'))el.disabled=ledgerBusy||!current||!writer;
  if(ledgerEditing){$('bookingCustomer').disabled=true;$('bookingRef').disabled=true}
@@ -987,8 +988,9 @@ function renderDeliveryOrders(){
  for(const item of ledgerItems){
   const row=document.createElement('div');row.className='history-card';row.dataset.deliveryOrderId=item.id;
   const info=document.createElement('div');info.append(companyText('strong',item.reference+' · '+item.customer_name),companyText('p',item.customer_address),companyText('small',lw(item.status)+' · '+lw('demand')+': '+item.demand+' · v'+item.revision));row.append(info);
-  if(writer&&item.status==='open')row.append(ledgerButton('edit',()=>openBooking(item)),ledgerButton('cancel',()=>changeBooking(item,false)));
-  if(writer&&item.status==='cancelled')row.append(ledgerButton('remove',()=>changeBooking(item,true)));
+  if(item.allocation)row.append(companyText('p',lw('allocated')+' · '+item.allocation.vehicle_id+' · #'+item.allocation.stop_sequence));
+  if(writer&&!item.allocation&&item.status==='open')row.append(ledgerButton('edit',()=>openBooking(item)),ledgerButton('cancel',()=>changeBooking(item,false)));
+  if(writer&&!item.allocation&&item.status==='cancelled')row.append(ledgerButton('remove',()=>changeBooking(item,true)));
   list.append(row);
  }
  if(!ledgerItems.length)list.append(companyText('p',lw('empty')));
@@ -1047,7 +1049,7 @@ $('deliveryBookingForm').onsubmit=e=>{
 };
 // BEGIN ledger planning copy policy
 function ledgerPlanOrders(items,existing){
- const open=items.filter(item=>item.status==='open');
+ const open=items.filter(item=>item.status==='open'&&!item.allocation);
  const ids=new Set(existing.map(o=>o.id));
  if(!open.length||existing.length+open.length>250)return null;
  for(const item of open){
@@ -1309,10 +1311,11 @@ $('copySupport').onclick=async()=>{const report=$('supportReport');try{await nav
 
 // Dispatch releases intentionally select persisted sources, never infer the latest job.
 const releaseWords={
- en:{title:'Dispatches',close:'Close',intro:'Review and manage immutable daily dispatch releases. This does not send routes to drivers yet.',refresh:'Refresh',new:'Release a delivery plan',note:'Save the daily plan before optimizing. Select the exact saved plan and stored calculation, then review the snapshot. Unsaved changes are not included. Review road freshness and actual operating conditions.',plan:'Saved plan and revision',run:'Stored optimization',choose:'Select…',preview:'Validate and review',date:'Delivery date',shift:'Planning start',breaks:'I reviewed modeled breaks, safe stopping locations and actual working/driving time. No legal certification.',confirm:'I approve this exact saved snapshot for the selected date and planning start.',release:'Release dispatch',list:'Released dispatches',released:'Released',cancelled:'Cancelled',cancel:'Cancel dispatch',cancelConfirm:'Cancel this release? The original snapshot is retained. Previously shared files cannot be recalled.',empty:'No dispatches on this page.',previous:'Previous',next:'Next',view:'View snapshot',stops:'Stops',distance:'Distance',runAt:'Calculated',source:'Source run',success:'Release recorded.',cancelSuccess:'Release cancelled.',loading:'Loading…',error:'Request failed. Refresh sources and check existing dispatches before retrying.',conflict:'Validation conflict: plan revision, result eligibility or active delivery date. Refresh and review again.',unknown:'Release outcome not confirmed. Retry the same request or refresh the dispatch list before changing inputs.',reviewed:'Break review recorded',offset:'Minutes from planning start',departure:'Depot departure',return:'Depot return'},
- de:{title:'Disposition',close:'Schließen',intro:'Unveränderliche Tagesfreigaben prüfen und verwalten. Noch keine Übermittlung an Fahrer.',refresh:'Aktualisieren',new:'Tagesplanung freigeben',note:'Tagesplanung vor der Berechnung speichern. Gespeicherte Planung und Berechnung auswählen, dann den Stand prüfen. Ungespeicherte Änderungen sind nicht enthalten. Aktualität der Straßendaten und tatsächliche Bedingungen prüfen.',plan:'Gespeicherte Planung und Version',run:'Gespeicherte Berechnung',choose:'Auswählen…',preview:'Validieren und prüfen',date:'Liefertag',shift:'Planungsbeginn',breaks:'Ich habe modellierte Pausen, sichere Halteorte und tatsächliche Arbeits-/Lenkzeiten geprüft. Keine rechtliche Freigabe.',confirm:'Ich bestätige diesen gespeicherten Stand für den gewählten Tag und Planungsbeginn.',release:'Disposition freigeben',list:'Freigaben',released:'Freigegeben',cancelled:'Storniert',cancel:'Freigabe stornieren',cancelConfirm:'Freigabe stornieren? Der ursprüngliche Stand bleibt erhalten. Bereits geteilte Dateien können nicht zurückgerufen werden.',empty:'Keine Freigaben auf dieser Seite.',previous:'Zurück',next:'Weiter',view:'Stand ansehen',stops:'Stopps',distance:'Strecke',runAt:'Berechnet',source:'Berechnung',success:'Freigabe gespeichert.',cancelSuccess:'Freigabe storniert.',loading:'Laden…',error:'Anfrage fehlgeschlagen. Quellen aktualisieren und Freigaben vor erneutem Versuch prüfen.',conflict:'Validierungskonflikt: Planversion, Berechnung oder aktive Tagesfreigabe. Aktualisieren und erneut prüfen.',unknown:'Freigabe nicht bestätigt. Gleiche Anfrage wiederholen oder Freigabeliste vor Änderungen prüfen.',reviewed:'Pausenprüfung gespeichert',offset:'Minuten ab Planungsbeginn',departure:'Abfahrt Depot',return:'Rückkehr Depot'}
+ en:{title:'Dispatches',close:'Close',intro:'Review and manage immutable daily dispatch releases. This does not send routes to drivers yet.',refresh:'Refresh',new:'Release a delivery plan',note:'Save the daily plan before optimizing. Select the exact saved plan and stored calculation, then review the snapshot. Unsaved changes are not included. Review road freshness and actual operating conditions.',plan:'Saved plan and revision',run:'Stored optimization',choose:'Select…',preview:'Validate and review',date:'Delivery date',shift:'Planning start',breaks:'I reviewed modeled breaks, safe stopping locations and actual working/driving time. No legal certification.',confirm:'I approve this exact saved snapshot for the selected date and planning start.',release:'Release dispatch',list:'Released dispatches',released:'Released',cancelled:'Cancelled',cancel:'Cancel dispatch',cancelConfirm:'Cancel this release? The original snapshot is retained. Previously shared files cannot be recalled.',empty:'No dispatches on this page.',previous:'Previous',next:'Next',view:'View snapshot',stops:'Stops',distance:'Distance',runAt:'Calculated',source:'Source run',success:'Release recorded.',cancelSuccess:'Release cancelled.',loading:'Loading…',error:'Request failed. Refresh sources and check existing dispatches before retrying.',conflict:'Validation conflict: plan revision, result eligibility or active delivery date. Refresh and review again.',unknown:'Release outcome not confirmed. Retry the same request or refresh the dispatch list before changing inputs.',reviewed:'Break review recorded',offset:'Minutes from planning start',departure:'Depot departure',return:'Depot return',bookingReview:'Review booking allocations',bookingNote:'Review and approve links to matching bookings before releasing. If a plan contains a known booking reference, a current explicit link is required.',bookingNone:'No matching bookings.',bookingLinked:'Allocated bookings',bookingLocked:'Allocated bookings remain locked after cancellation until reconciled.'},
+ de:{title:'Disposition',close:'Schließen',intro:'Unveränderliche Tagesfreigaben prüfen und verwalten. Noch keine Übermittlung an Fahrer.',refresh:'Aktualisieren',new:'Tagesplanung freigeben',note:'Tagesplanung vor der Berechnung speichern. Gespeicherte Planung und Berechnung auswählen, dann den Stand prüfen. Ungespeicherte Änderungen sind nicht enthalten. Aktualität der Straßendaten und tatsächliche Bedingungen prüfen.',plan:'Gespeicherte Planung und Version',run:'Gespeicherte Berechnung',choose:'Auswählen…',preview:'Validieren und prüfen',date:'Liefertag',shift:'Planungsbeginn',breaks:'Ich habe modellierte Pausen, sichere Halteorte und tatsächliche Arbeits-/Lenkzeiten geprüft. Keine rechtliche Freigabe.',confirm:'Ich bestätige diesen gespeicherten Stand für den gewählten Tag und Planungsbeginn.',release:'Disposition freigeben',list:'Freigaben',released:'Freigegeben',cancelled:'Storniert',cancel:'Freigabe stornieren',cancelConfirm:'Freigabe stornieren? Der ursprüngliche Stand bleibt erhalten. Bereits geteilte Dateien können nicht zurückgerufen werden.',empty:'Keine Freigaben auf dieser Seite.',previous:'Zurück',next:'Weiter',view:'Stand ansehen',stops:'Stopps',distance:'Strecke',runAt:'Berechnet',source:'Berechnung',success:'Freigabe gespeichert.',cancelSuccess:'Freigabe storniert.',loading:'Laden…',error:'Anfrage fehlgeschlagen. Quellen aktualisieren und Freigaben vor erneutem Versuch prüfen.',conflict:'Validierungskonflikt: Planversion, Berechnung oder aktive Tagesfreigabe. Aktualisieren und erneut prüfen.',unknown:'Freigabe nicht bestätigt. Gleiche Anfrage wiederholen oder Freigabeliste vor Änderungen prüfen.',reviewed:'Pausenprüfung gespeichert',offset:'Minuten ab Planungsbeginn',departure:'Abfahrt Depot',return:'Rückkehr Depot',bookingReview:'Auftragszuordnungen prüfen',bookingNote:'Zuordnungen passender Buchungen vor Freigabe prüfen und bestätigen. Bekannte Buchungsreferenzen erfordern eine aktuelle ausdrückliche Zuordnung.',bookingNone:'Keine passenden Buchungen.',bookingLinked:'Zugeordnete Buchungen',bookingLocked:'Zugeordnete Buchungen bleiben nach Stornierung bis zur Klärung gesperrt.'}
 };
 let releasePlans=[],releaseRuns=[],releaseItems=[],releaseOffset=0,releaseBusy=false,releasePreviewData=null,releaseDetail=null,releaseStatusKey='',releaseAttempt=null;
+let releaseBookingLinks=null;
 const RELEASE_PAGE=25;
 function rw(key){return releaseWords[lang][key]}
 function releaseWriter(){return workspaceReady&&workspace.authenticated&&mayEdit()}
@@ -1329,7 +1332,7 @@ function releaseSource(){
  return plan&&run?{scenario_id:plan.id,scenario_revision:plan.revision,source_run_id:run.id}:null;
 }
 function invalidateReleasePreview(){
- releasePreviewData=null;$('releaseBreak').checked=false;$('releaseConfirm').checked=false;renderReleases();
+ releasePreviewData=null;releaseBookingLinks=null;$('releaseBreak').checked=false;$('releaseConfirm').checked=false;renderReleases();
 }
 function renderReleaseSnapshot(target,snapshot){
  target.replaceChildren();if(!snapshot)return;
@@ -1350,6 +1353,14 @@ function renderReleases(){
  $('closeDispatches').setAttribute('aria-label',rw('close'));$('releaseStatus').textContent=releaseStatusKey?rw(releaseStatusKey):'';
  $('releaseForm').hidden=!releaseWriter();$('releaseReview').hidden=!releasePreviewData;
  $('releaseBreakPanel').hidden=!releasePreviewData?.break_review_required;
+ $('reviewBookingLinks').textContent=rw('bookingReview');
+ $('reviewBookingLinks').disabled=releaseBusy||!releaseWriter()||!releasePreviewData||!$('releaseDate').value;
+ const bookingReview=$('bookingLinkReview');bookingReview.replaceChildren();
+ bookingReview.append(companyText('p',rw('bookingNote')));
+ if(releaseBookingLinks!==null){
+  if(!releaseBookingLinks.length)bookingReview.append(companyText('p',rw('bookingNone')));
+  else for(const item of releaseBookingLinks)bookingReview.append(companyText('p',item.reference+' · v'+item.booking_revision+' · '+item.vehicle_id+' · #'+item.stop_sequence));
+ }
  $('releasePreview').disabled=releaseBusy||!releaseWriter()||!releaseSource();
  $('releaseSubmit').disabled=releaseBusy||!releaseWriter()||!releasePreviewData||!$('releaseDate').value||!$('releaseShift').value||!$('releaseConfirm').checked||(releasePreviewData.break_review_required&&!$('releaseBreak').checked);
  for(const id of ['releasePlan','releaseRun','releaseDate','releaseShift','releaseBreak','releaseConfirm','closeDispatches','dispatchRefresh'])$(id).disabled=releaseBusy;
@@ -1392,7 +1403,7 @@ async function refreshReleases(){
 }
 $('openDispatches').onclick=()=>{
  if(!workspaceReady||!workspace.authenticated)return;
- releaseOffset=0;releaseItems=[];releasePlans=[];releaseRuns=[];releaseDetail=null;releasePreviewData=null;
+ releaseOffset=0;releaseItems=[];releasePlans=[];releaseRuns=[];releaseDetail=null;releasePreviewData=null;releaseBookingLinks=null;
  $('releasePlan').replaceChildren();$('releaseRun').replaceChildren();$('releaseDate').value='';$('releaseShift').value=$('shiftStart').value;
  $('releaseConfirm').checked=false;$('releaseBreak').checked=false;
  $('dispatchDialog').showModal();releaseAction(refreshReleases);
@@ -1401,17 +1412,28 @@ $('closeDispatches').onclick=()=>{if(!releaseBusy)$('dispatchDialog').close()};
 $('dispatchDialog').addEventListener('cancel',e=>{if(releaseBusy)e.preventDefault()});
 $('dispatchRefresh').onclick=()=>releaseAction(refreshReleases);
 $('releasePlan').onchange=$('releaseRun').onchange=()=>{invalidateReleasePreview();releaseMessage('')};
-for(const id of ['releaseDate','releaseShift'])$(id).oninput=()=>{$('releaseConfirm').checked=false;renderReleases()};
+for(const id of ['releaseDate','releaseShift'])$(id).oninput=()=>{releaseBookingLinks=null;$('releaseConfirm').checked=false;renderReleases()};
 for(const id of ['releaseBreak','releaseConfirm'])$(id).onchange=renderReleases;
 $('releasePreview').onclick=()=>{const source=releaseSource();if(!source||!releaseWriter())return;invalidateReleasePreview();releaseAction(async()=>{
  releasePreviewData=await releaseRequest('/preview',releasePost(source));
  renderReleaseSnapshot($('releasePreviewDetails'),releasePreviewData.snapshot);releaseMessage('');
 })};
+$('reviewBookingLinks').onclick=()=>{
+ const source=releaseSource(),day=$('releaseDate').value;
+ if(!source||!day||!releasePreviewData||!releaseWriter()||releaseBusy)return;
+ releaseBookingLinks=null;$('releaseConfirm').checked=false;
+ releaseAction(async()=>{
+  const result=await releaseRequest('/booking-preview',releasePost({...source,delivery_date:day}));
+  if(result.delivery_date!==day||!Array.isArray(result.allocations))throw Error('Booking review mismatch');
+  releaseBookingLinks=result.allocations;releaseMessage('');
+ });
+};
 $('releaseSubmit').onclick=()=>{
  if($('releaseSubmit').disabled||!releaseWriter())return;
  const source=releaseSource(),preview=releasePreviewData;
  if(!source||source.scenario_id!==preview.scenario_id||source.scenario_revision!==preview.scenario_revision||source.source_run_id!==preview.source_run_id)return;
  const body={...source,delivery_date:$('releaseDate').value,shift_start:$('releaseShift').value,break_reviewed:preview.break_review_required&&$('releaseBreak').checked};
+ if(releaseBookingLinks?.length)body.booking_allocations=releaseBookingLinks.map(({order_id,booking_revision})=>({order_id,booking_revision}));
  const signature=JSON.stringify(body);
  if(!releaseAttempt||releaseAttempt.signature!==signature)releaseAttempt={signature,key:Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('')};
  releaseAction(async()=>{
@@ -1424,6 +1446,10 @@ function renderReleaseDetail(){
  const target=$('releasedDetails');target.replaceChildren();if(!releaseDetail)return;
  const heading=companyText('h4',releaseDetail.delivery_date+' · '+releaseDetail.shift_start+' · '+rw(releaseDetail.status)+' · v'+releaseDetail.revision);target.append(heading);
  if(releaseDetail.break_reviewed)target.append(companyText('p',rw('reviewed')));
+ if(releaseDetail.snapshot.booking_allocations?.length){
+  target.append(companyText('strong',rw('bookingLinked')),companyText('p',rw('bookingLocked')));
+  for(const item of releaseDetail.snapshot.booking_allocations)target.append(companyText('p',item.reference+' · '+item.vehicle_id+' · #'+item.stop_sequence+' · v'+item.booking_revision));
+ }
  const body=document.createElement('div');target.append(body);renderReleaseSnapshot(body,releaseDetail.snapshot);
 }
 function viewRelease(id){releaseAction(async()=>{$('liveExecution').checked=false;releaseDetail=await releaseRequest('/'+encodeURIComponent(id));renderReleaseDetail();await loadAssignments();releaseMessage('')})}

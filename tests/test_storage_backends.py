@@ -1004,3 +1004,42 @@ def test_notification_draft_cross_backend(backend,tmp_path):
         db.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",release["id"]))
     privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
     assert privacy.inspect(owner)["row_counts"]["delivery_notification_drafts"]==0
+
+
+def test_booking_allocation_cross_backend(backend,tmp_path):
+    import json
+    from datetime import date
+    from fastapi import HTTPException
+    from app.api.customers import CustomerCreate
+    from app.api.delivery_orders import DeliveryOrderCreate
+    from app.api.dispatch import DispatchRelease
+    from app.services import auth,customers,delivery_orders,dispatch,data_lifecycle as privacy,platform_admin
+    from test_dispatch import seed
+    owner=auth.create_organization("Allocation company")
+    actor=auth.Principal(owner,auth.create_account(owner,"Admin","admin"),"admin")
+    c=customers.create(actor,CustomerCreate(code="A",name="Bakery",address="Test",lat=48.14,lon=11.59,service_seconds=60))
+    item=delivery_orders.create(actor,DeliveryOrderCreate(customer_id=c["id"],reference="A",
+                                delivery_date=date(2026,12,1),demand=3))
+    command,_,_=seed(owner)
+    def release(key):
+        try:
+            return dispatch.release(actor,DispatchRelease.model_validate({
+                **command,"request_key":key,"booking_allocations":[{"order_id":item["id"],"booking_revision":1}]}))
+        except HTTPException as exc:
+            assert exc.status_code==409
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(release,["allocation-key-001","allocation-key-002"]))
+    assert sum(x is None for x in results)==1
+    winner=next(x for x in results if x is not None)
+    dispatch.cancel(actor,winner["id"],1)
+    with storage.connect() as db:
+        db.execute("UPDATE dispatches SET cancelled_at=? WHERE id=?",("2020-01-01T00:00:00+00:00",winner["id"]))
+    privacy.retention(owner,"2020-01-02",apply=True,confirm=owner,offline=True,operator_label="test")
+    assert delivery_orders.list_orders(actor,date(2026,12,1))[0]["allocation"]["dispatch_status"] is None
+    assert release("allocation-key-003") is None
+    path=tmp_path/"allocation-export.json"
+    privacy.export_company(owner,path)
+    assert json.loads(path.read_text())["delivery_order_allocations"][0]["dispatch_id"]==winner["id"]
+    platform_admin.set_active(owner,False,operator_label="test")
+    assert privacy.erase_company(owner,confirm=owner,offline=True)["deleted_rows"]["delivery_order_allocations"]==1
