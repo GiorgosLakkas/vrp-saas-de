@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.api.routes import BREAK_REVIEW_ADVISORY, OptimizationRequest
-from app.services import lifecycle, planning, storage
+from app.services import lifecycle, planning, storage, booking_allocations
 
 MAX_RELEASES = 1000
 SUMMARY = ("id","source_run_id","scenario_id","scenario_revision","delivery_date",
@@ -191,10 +191,26 @@ def preview(actor,body):
                 "break_review_required":snapshot["response"]["warnings"]==[BREAK_REVIEW_ADVISORY]}
 
 
+def preview_bookings(actor,body):
+    owner=_tenant(actor)
+    with storage.connect() as db:
+        # Acquire locks in the same order as release, without writing records.
+        planning._lock(db)
+        _writer(db,actor)
+        snapshot=_source_snapshot(db,owner,body)
+        day=body.delivery_date.isoformat()
+        return {"delivery_date":day,"allocations":booking_allocations.candidates(db,owner,snapshot,day)}
+
+
 def release(actor,body):
     owner = _tenant(actor)
     command=body.model_dump(mode="json")
     key=command.pop("request_key")
+    # Preserve pre-migration request fingerprints for legacy releases.
+    if not command["booking_allocations"]:
+        command.pop("booking_allocations")
+    else:
+        command["booking_allocations"].sort(key=lambda item:(item["order_id"],item["booking_revision"]))
     fingerprint=hashlib.sha256(_json(command).encode()).hexdigest()
     with storage.connect() as db:
         # Same planning lock as writes, then tenant lock. SQLite BEGIN IMMEDIATE
@@ -217,6 +233,9 @@ def release(actor,body):
         count=db.execute("SELECT COUNT(*) AS n FROM dispatches WHERE organization_id=?",(owner,)).fetchone()["n"]
         if count>=MAX_RELEASES:
             raise HTTPException(409,"Dispatch retention limit reached; contact operator")
+        links=booking_allocations.validate(db,owner,snapshot,body.delivery_date.isoformat(),body.booking_allocations)
+        if links:
+            snapshot["booking_allocations"]=links
         dispatch_id=uuid4().hex
         db.execute("""INSERT INTO dispatches(id,organization_id,source_run_id,scenario_id,scenario_revision,
                       delivery_date,shift_start,status,revision,approved_by,created_at,break_reviewed,
@@ -225,6 +244,7 @@ def release(actor,body):
                    (dispatch_id,owner,body.source_run_id,body.scenario_id,body.scenario_revision,
                     body.delivery_date.isoformat(),body.shift_start,actor.account_id,_now(),
                     int(result["warnings"]==[BREAK_REVIEW_ADVISORY]),key,fingerprint,_json(snapshot)))
+        booking_allocations.insert(db,owner,dispatch_id,links,_now())
         return _detail(_find(db,owner,dispatch_id))
 
 

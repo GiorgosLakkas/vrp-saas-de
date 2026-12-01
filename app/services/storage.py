@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -411,6 +411,25 @@ def _migrate(db):
         """)
         db.execute("CREATE INDEX notification_drafts_owner_idx ON delivery_notification_drafts(organization_id,event_id)")
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (17,))
+    if 18 not in versions:
+        db.execute("CREATE UNIQUE INDEX delivery_orders_owner_identity_idx ON delivery_orders(organization_id,id)")
+        db.execute("""
+            CREATE TABLE delivery_order_allocations (
+                order_id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL,
+                dispatch_id TEXT NOT NULL,
+                booking_revision INTEGER NOT NULL CHECK(booking_revision>=1),
+                reference TEXT NOT NULL,
+                vehicle_id TEXT NOT NULL,
+                stop_sequence INTEGER NOT NULL CHECK(stop_sequence>=1),
+                allocated_at TEXT NOT NULL,
+                FOREIGN KEY(organization_id,order_id)
+                    REFERENCES delivery_orders(organization_id,id),
+                UNIQUE(organization_id,dispatch_id,vehicle_id,stop_sequence)
+            )
+        """)
+        db.execute("CREATE INDEX order_allocations_owner_idx ON delivery_order_allocations(organization_id,dispatch_id)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (18,))
     db.raw.commit()
 
 

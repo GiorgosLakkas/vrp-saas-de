@@ -19,10 +19,21 @@ class DispatchSource(BaseModel):
     scenario_revision:int=Field(ge=1)
 
 
+class BookingAllocation(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    order_id:str=Field(min_length=1,max_length=128)
+    booking_revision:int=Field(ge=1,strict=True)
+
+
+class BookingPreview(DispatchSource):
+    delivery_date:date
+
+
 class DispatchRelease(DispatchSource):
     delivery_date:date
     shift_start:str=Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     break_reviewed:StrictBool=False
+    booking_allocations:list[BookingAllocation]=Field(default_factory=list,max_length=250)
     request_key:str=Field(min_length=16,max_length=128,pattern=r"^[A-Za-z0-9_-]+$")
 
 
@@ -40,6 +51,11 @@ def list_dispatches(limit:int=Query(default=50,ge=1,le=100),offset:int=Query(def
 @router.post("/preview")
 def preview_dispatch(body:DispatchSource,actor:Principal=Depends(principal)):
     return dispatch.preview(actor,body)
+
+
+@router.post("/booking-preview")
+def preview_booking_allocations(body:BookingPreview,actor:Principal=Depends(principal)):
+    return dispatch.preview_bookings(actor,body)
 
 
 @router.get("/{dispatch_id}")
