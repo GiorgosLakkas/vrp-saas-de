@@ -968,7 +968,7 @@ const ledgerWords={
 let ledgerItems=[],ledgerCustomers=[],ledgerDate='',ledgerBusy=false,ledgerReady=false,ledgerEditing=null,ledgerStatus='';
 function lw(k){return ledgerWords[lang][k]||k}
 function ledgerButton(key,fn){const b=companyText('button',lw(key));b.className='btn btn-secondary';b.type='button';b.disabled=ledgerBusy;b.onclick=fn;return b}
-function clearBooking(){ledgerEditing=null;$('deliveryBookingForm').reset();$('bookingCustomer').replaceChildren();$('deliveryBookingForm').hidden=true}
+function clearBooking(){ledgerCustomers=[];ledgerEditing=null;$('deliveryBookingForm').reset();$('bookingCustomer').replaceChildren();$('deliveryBookingForm').hidden=true}
 function renderDeliveryOrders(){
  for(const [id,key] of Object.entries({openDeliveryOrders:'heading',deliveryOrderHeading:'heading',deliveryOrderNote:'note',deliveryOrderDateLabel:'date',refreshDeliveryOrders:'refresh',newDeliveryOrder:'new',copyDeliveryOrders:'copy',bookingCustomerLabel:'customer',bookingRefLabel:'ref',bookingDateLabel:'date',bookingDemandLabel:'demand',bookingServiceLabel:'service',bookingEarliestLabel:'earliest',bookingLatestLabel:'latest',bookingPriorityLabel:'priority',saveBooking:'save',cancelBookingEdit:'back'}))$(id).textContent=lw(key);
  $('deliveryBookingHeading').textContent=lw(ledgerEditing?'edit':'new');
@@ -1049,7 +1049,11 @@ $('deliveryBookingForm').onsubmit=e=>{
 function ledgerPlanOrders(items,existing){
  const open=items.filter(item=>item.status==='open');
  const ids=new Set(existing.map(o=>o.id));
- if(!open.length||existing.length+open.length>250||open.some(item=>ids.has(item.reference)))return null;
+ if(!open.length||existing.length+open.length>250)return null;
+ for(const item of open){
+  if(typeof item.reference!=='string'||!item.reference.trim()||ids.has(item.reference))return null;
+  ids.add(item.reference);
+ }
  return open.map(item=>({id:item.reference,lat:item.lat,lon:item.lon,demand:item.demand,service_seconds:item.service_seconds,earliest_seconds:item.earliest_seconds,latest_seconds:item.latest_seconds,priority:item.priority}));
 }
 // END ledger planning copy policy
