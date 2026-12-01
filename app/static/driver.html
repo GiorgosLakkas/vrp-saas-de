@@ -8,6 +8,7 @@
 <section id="driverLogin" hidden><h1 id="title"></h1><p id="intro"></p><form id="loginForm"><label for="token" id="tokenLabel"></label><input id="token" type="password" required maxlength="128" autocomplete="off" spellcheck="false"><button id="loginButton" type="submit"></button></form></section>
 <section id="driverHome" hidden><h1 id="homeTitle"></h1><p id="driverName"></p><div class="actions"><button id="refresh" type="button"></button><button id="logout" class="secondary" type="button"></button></div><div id="routePicker"><p id="routeNote"></p><label for="deliveryDate" id="deliveryDateLabel"></label><input id="deliveryDate" type="date"><div class="actions"><button id="applyDate" class="secondary" type="button"></button><button id="clearDate" class="secondary" type="button"></button></div><div id="routes"></div><div class="actions"><button id="previous" class="secondary" type="button"></button><button id="next" class="secondary" type="button"></button></div></div></section>
 <section id="manifest" hidden aria-labelledby="manifestHeading"><button id="backRoutes" class="secondary" type="button"></button><h1 id="manifestHeading" tabindex="-1"></h1><p id="manifestStatus" role="status"></p><p id="manifestNotice" class="notice"></p><div id="manifestMetrics" class="metrics"></div><div id="manifestProgress" class="report-summary"></div><div id="locationPanel" hidden><h2 id="locationHeading"></h2><p id="locationNote"></p><div class="actions"><button id="shareLocation" type="button"></button><button id="withdrawLocation" class="secondary" type="button"></button></div><p id="locationStatus" role="status"></p></div><h2 id="depotHeading"></h2><div id="manifestDepot"></div><h2 id="stopHeading"></h2><ol id="manifestStops" class="stop-list"></ol><h2 id="breakHeading"></h2><div id="manifestBreaks"></div><h2 id="navHeading"></h2><p id="navNotice" class="muted"></p><div id="manifestNavigation"></div></section>
+<section id="offlinePanel" hidden aria-labelledby="offlineHeading"><h2 id="offlineHeading"></h2><p id="offlineNote" class="notice"></p><p id="offlineCount" role="status"></p><div id="offlineStops"></div><div class="actions"><button id="syncOffline" type="button"></button><button id="discardOffline" type="button" class="secondary"></button></div><p id="offlineStatus" role="status"></p></section>
 <p id="message" role="status" aria-live="polite"></p><p id="reportNotice" class="notice" role="status" hidden></p><button id="resolveUnavailableReport" type="button" class="secondary" hidden></button><button id="retryLogout" type="button" class="secondary" hidden></button><a href="/login" id="companyLink"></a>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -50,6 +51,123 @@ function safeLeg(raw){
  try{const url=new URL(raw);return url.origin==='https://www.google.com'&&url.pathname==='/maps/dir/'&&!url.username&&!url.password&&url.searchParams.get('api')==='1'?url.href:null}catch(_){return null}
 }
 // TIME HELPERS END
+const offlineWords={
+ en:{heading:'Offline delivery reports',note:'Temporary notes for the previously checked route, not current instructions. One final outcome per stop. Nothing is reported until explicitly synchronized online. Keep this tab open: reload, closure or device/app termination loses unsent notes. Contact dispatch if access or delivery state changed.',queued:'Unconfirmed reports',queue:'Keep offline report',sync:'Synchronize next report',discard:'Discard pending reports',discardConfirm:'Only discard after reconciling all unsent or uncertain outcomes with dispatch. Discard these local notes?',confirm:'Keep this outcome temporarily on this device? It is not yet reported to dispatch.',queuedStop:'Awaiting synchronization',expired:'Offline route notes expired. Reconnect and verify assignment.',synced:'Report acknowledged by server.',syncFailed:'Not confirmed. Retry only after checking with dispatch if the assignment or stop changed. The original request key is retained.',wrongDriver:'Sign in as the original driver to synchronize, or reconcile with dispatch and discard.',retry:'Pending reports prevent new online delivery reports until synchronized or reconciled.',reconnect:'Reconnect to synchronize.',leave:'Unconfirmed delivery reports will be lost if this page closes or reloads.'},
+ de:{heading:'Offline-Liefermeldungen',note:'Vorläufige Notizen zur zuletzt geprüften Tour, keine aktuellen Anweisungen. Ein endgültiger Status pro Stopp. Meldung erst nach ausdrücklicher Online-Synchronisierung. Tab offen lassen: Neuladen, Schließen oder Beenden der App/des Geräts verliert ungesendete Notizen. Bei geänderter Zuweisung oder Lieferstatus Disposition kontaktieren.',queued:'Unbestätigte Meldungen',queue:'Offline-Meldung vormerken',sync:'Nächste Meldung synchronisieren',discard:'Offene Meldungen verwerfen',discardConfirm:'Erst nach Klärung aller ungesendeten oder unklaren Ergebnisse mit der Disposition verwerfen. Lokale Notizen verwerfen?',confirm:'Dieses Ergebnis vorläufig auf diesem Gerät vormerken? Noch nicht an die Disposition gemeldet.',queuedStop:'Synchronisierung ausstehend',expired:'Offline-Tournotizen abgelaufen. Verbindung herstellen und Zuweisung prüfen.',synced:'Meldung vom Server bestätigt.',syncFailed:'Nicht bestätigt. Bei geänderter Zuweisung oder geändertem Stopp vor erneutem Versuch Disposition kontaktieren. Ursprünglicher Anfrageschlüssel bleibt erhalten.',wrongDriver:'Als ursprünglicher Fahrer anmelden oder nach Klärung mit der Disposition verwerfen.',retry:'Offene Meldungen vor neuen Online-Liefermeldungen synchronisieren oder klären.',reconnect:'Zur Synchronisierung Verbindung herstellen.',leave:'Unbestätigte Liefermeldungen gehen beim Schließen oder Neuladen verloren.'}
+};
+const OFFLINE_TTL_MS=30*60*1000;
+let offlineSnapshot=null,offlineQueue=[],offlineStatus='';
+function ow(key){return offlineWords[lang][key]}
+// BEGIN offline queue policy
+function sameOfflineScope(a,b){
+ return !!a&&!!b&&['driverId','assignmentId','dispatchId','vehicleId'].every(k=>a[k]===b[k]);
+}
+function eligibleOfflineStop(snapshot,queue,sequence,now){
+ return !!snapshot&&now<snapshot.expiresAt&&
+  !queue.some(entry=>!sameOfflineScope(entry,snapshot)||entry.body.stop_sequence===sequence)&&
+  snapshot.stops.some(stop=>stop.sequence===sequence&&['pending','arrived'].includes(stop.status));
+}
+function offlineAckMatches(entry,event){
+ const b=entry.body;
+ return !!event&&event.assignment_id===entry.assignmentId&&event.dispatch_id===entry.dispatchId&&
+  event.vehicle_id===entry.vehicleId&&event.order_id===entry.orderId&&event.stop_sequence===b.stop_sequence&&
+  event.version===b.expected_version+1&&event.status===b.status&&
+  (event.reason??null)===(b.reason??null)&&(event.handoff_method??null)===(b.handoff_method??null);
+}
+// END offline queue policy
+function captureOffline(){
+ if(busy||logoutPending||uncertainAssignment||!detail||!progress||!data||document.hidden||!checkedAt)return null;
+ const expiresAt=checkedAt.getTime()+OFFLINE_TTL_MS;
+ if(Date.now()>=expiresAt)return null;
+ const scope={driverId:data.driver.id,assignmentId:detail.id,dispatchId:detail.dispatch_id,vehicleId:detail.route.vehicle_id};
+ if(offlineQueue.some(entry=>!sameOfflineScope(entry,scope)))return null;
+ return {...scope,expiresAt,stops:progress.stops.filter(s=>['pending','arrived'].includes(s.status))
+  .map(s=>({sequence:s.sequence,orderId:s.order_id,version:s.version,status:s.status}))};
+}
+function queueOffline(stop,next,reason,method){
+ const snapshot=offlineSnapshot;
+ if(navigator.onLine||busy||document.hidden||logoutPending||
+    !eligibleOfflineStop(snapshot,offlineQueue,stop.sequence,Date.now())||
+    !terminalStates.has(next)||(['failed','skipped'].includes(next)?!reasons.includes(reason):reason!==null)||
+    (method!==null&&(next!=='delivered'||!handoffMethods.includes(method))))return;
+ if(!confirm(ow('confirm')+'\n'+stop.orderId+' — '+text(next)+(reason?' · '+text(reason):'')+
+     (method?'\n'+hw('confirm')+'\n'+hw(method):'')))return;
+ if(navigator.onLine||document.hidden||offlineSnapshot!==snapshot||
+    !eligibleOfflineStop(snapshot,offlineQueue,stop.sequence,Date.now()))return;
+ const body={stop_sequence:stop.sequence,expected_version:stop.version,status:next,reason,
+  request_key:Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join('')};
+ if(method!==null)body.handoff_method=method;
+ offlineQueue.push({driverId:snapshot.driverId,assignmentId:snapshot.assignmentId,dispatchId:snapshot.dispatchId,
+  vehicleId:snapshot.vehicleId,orderId:stop.orderId,body});
+ offlineStatus='';render();
+}
+function renderOffline(){
+ const root=$('offlinePanel'),list=$('offlineStops');list.replaceChildren();
+ const snapshot=offlineSnapshot;
+ const canNote=!navigator.onLine&&!document.hidden&&!logoutPending&&!!snapshot&&Date.now()<snapshot.expiresAt;
+ root.hidden=document.hidden||logoutPending||(!canNote&&!offlineQueue.length&&!offlineStatus);
+ $('offlineHeading').textContent=ow('heading');$('offlineNote').textContent=ow('note');
+ $('offlineCount').textContent=ow('queued')+': '+offlineQueue.length;
+ $('syncOffline').textContent=ow('sync');$('discardOffline').textContent=ow('discard');
+ $('syncOffline').hidden=!offlineQueue.length||!navigator.onLine;
+ $('syncOffline').disabled=busy||!data||data.driver.id!==offlineQueue[0]?.driverId||!!uncertainAssignment;
+ $('discardOffline').hidden=!offlineQueue.length;$('discardOffline').disabled=busy;
+ $('offlineStatus').textContent=offlineStatus?ow(offlineStatus):offlineQueue.length?
+  (navigator.onLine?(data&&data.driver.id!==offlineQueue[0].driverId?ow('wrongDriver'):ow('retry')):ow('reconnect')):'';
+ if(!canNote)return;
+ for(const stop of snapshot.stops){
+  const row=el('div',null,'stop');row.dataset.offlineStop=String(stop.sequence);
+  row.append(el('strong',stop.sequence+'. '+stop.orderId));
+  if(!eligibleOfflineStop(snapshot,offlineQueue,stop.sequence,Date.now())){
+   row.append(el('p',ow('queuedStop')));list.append(row);continue;
+  }
+  const status=el('select'),reason=el('select'),handoff=el('select');
+  status.dataset.offlineOutcome='';reason.dataset.offlineReason='';handoff.dataset.offlineHandoff='';
+  status.setAttribute('aria-label',text('status'));reason.setAttribute('aria-label',text('reason'));handoff.setAttribute('aria-label',hw('label'));
+  status.append(selectOption('',text('selectStatus')));for(const v of terminalStates)status.append(selectOption(v,text(v)));
+  reason.append(selectOption('',text('selectReason')));for(const v of reasons)reason.append(selectOption(v,text(v)));
+  handoff.append(selectOption('',hw('none')));for(const v of handoffMethods)handoff.append(selectOption(v,hw(v)));
+  const button=el('button',ow('queue'));button.type='button';button.dataset.offlineQueue='';
+  const update=()=>{const needsReason=['failed','skipped'].includes(status.value);reason.hidden=!needsReason;handoff.hidden=status.value!=='delivered';
+   button.disabled=!status.value||(needsReason&&!reason.value)};
+  status.onchange=()=>{reason.value='';handoff.value='';update()};reason.onchange=update;
+  button.onclick=()=>queueOffline(stop,status.value,reason.hidden?null:reason.value,handoff.hidden?null:handoff.value||null);
+  const controls=el('div',null,'report-controls');controls.append(status,reason,handoff,button);row.append(controls);list.append(row);update();
+ }
+}
+$('syncOffline').onclick=()=>{
+ const entry=offlineQueue[0];
+ if(!entry||busy||logoutPending||!navigator.onLine||document.hidden||uncertainAssignment||data?.driver.id!==entry.driverId)return;
+ offlineStatus='';
+ action(async generation=>{
+  try{
+   await load(generation);if(generation!==epoch)return;
+   if(data?.driver.id!==entry.driverId)throw Error('Driver mismatch');
+   await loadDetail(entry.assignmentId,generation);if(generation!==epoch)return;
+   const scope={driverId:data.driver.id,assignmentId:detail.id,dispatchId:detail.dispatch_id,vehicleId:detail.route.vehicle_id};
+   const stop=progress.stops.find(s=>s.sequence===entry.body.stop_sequence);
+   if(!sameOfflineScope(entry,scope)||stop?.order_id!==entry.orderId)throw Error('Assignment mismatch');
+   // The server compares expected_version and the original idempotency key.
+   // Do not infer success from a matching visible stop state.
+   const event=await call('/routes/'+encodeURIComponent(entry.assignmentId)+'/events',post(entry.body));
+   if(generation!==epoch)return;
+   if(!offlineAckMatches(entry,event))throw Error('Acknowledgement mismatch');
+   if(offlineQueue[0]===entry)offlineQueue.shift();
+   offlineStatus='synced';
+   await loadDetail(entry.assignmentId,generation);
+  }catch(e){if(generation===epoch){offlineStatus='syncFailed';throw e}}
+ },{reporting:true});
+};
+$('discardOffline').onclick=()=>{
+ if(busy||!offlineQueue.length||!confirm(ow('discardConfirm')))return;
+ offlineQueue=[];offlineSnapshot=null;offlineStatus='';render();
+};
+setInterval(()=>{
+ if(offlineSnapshot&&Date.now()>=offlineSnapshot.expiresAt){offlineSnapshot=null;offlineStatus='expired';renderOffline()}
+},1000);
+window.addEventListener('beforeunload',event=>{
+ if(offlineQueue.length){event.preventDefault();event.returnValue=''}
+});
 function navLink(label,href){const link=el('a',label,'nav secondary');link.href=href;link.target='_blank';link.rel='noopener noreferrer';link.referrerPolicy='no-referrer';return link}
 function pointLink(lat,lon,label){
  if(!validPoint(lat,lon))return null;
@@ -123,13 +241,13 @@ function reportControls(stop,state){
  handoff.append(selectOption('',hw('none')));for(const method of handoffMethods)handoff.append(selectOption(method,hw(method)));
  handoffWrap.append(handoffLabel,handoff);handoffWrap.hidden=true;
  const submit=el('button',text('submit'));submit.type='button';submit.dataset.reportSubmit=String(stop.sequence);submit.disabled=true;
- const sync=()=>{const needed=['failed','skipped'].includes(select.value);reasonWrap.hidden=!needed;handoffWrap.hidden=select.value!=='delivered';submit.disabled=busy||!!uncertainAssignment||!select.value||(needed&&!reason.value)};
+ const sync=()=>{const needed=['failed','skipped'].includes(select.value);reasonWrap.hidden=!needed;handoffWrap.hidden=select.value!=='delivered';submit.disabled=busy||!!uncertainAssignment||offlineQueue.length>0||!select.value||(needed&&!reason.value)};
  select.onchange=()=>{reason.value='';handoff.value='';sync()};reason.onchange=sync;
  submit.onclick=()=>reportStop(stop,state,select.value,reasonWrap.hidden?null:reason.value,handoffWrap.hidden?null:handoff.value||null);
  controls.append(label,select,reasonWrap,handoffWrap,submit);sync();return controls
 }
 function reportStop(stop,state,next,reason,method=null){
- if(busy||uncertainAssignment||!detail||!progress||!data||!navigator.onLine||!states.includes(next)||next==='pending'||terminalStates.has(state.status))return;
+ if(busy||uncertainAssignment||offlineQueue.length||!detail||!progress||!data||!navigator.onLine||!states.includes(next)||next==='pending'||terminalStates.has(state.status))return;
  const current=progress.stops.find(s=>s.sequence===stop.sequence);
  if(!current||current.version!==state.version||current.order_id!==stop.id)return;
  if(next==='arrived'&&state.status!=='pending')return;
@@ -189,15 +307,15 @@ function render(){
  $('resolveUnavailableReport').hidden=!uncertainAssignment||!data||logoutPending||busy;
  $('resolveUnavailableReport').textContent=text(unavailableConfirmed?'ackUnavailable':'resolveUnavailable');
 
- $('driverLogin').hidden=!!data||busy||logoutPending;$('driverHome').hidden=!data||logoutPending;
+ $('driverLogin').hidden=!!data||busy||logoutPending||!navigator.onLine;$('driverHome').hidden=!data||logoutPending;
  $('retryLogout').textContent=text('retryLogout');$('retryLogout').hidden=!logoutPending||busy;
- $('companyLink').hidden=logoutPending;
+ $('companyLink').hidden=logoutPending||!navigator.onLine||offlineQueue.length>0;
  $('routePicker').hidden=!!detail&&!busy;
  for(const id of ['loginButton','token','refresh','logout','deliveryDate','applyDate','clearDate','backRoutes'])$(id).disabled=busy;
  $('previous').disabled=busy||offset===0;$('next').disabled=busy||!data||data.assignments.length<size;
  $('driverName').textContent=data?.driver.name||'';$('routes').replaceChildren();
  if(data&&!busy){for(const a of data.assignments){const row=el('div',null,'route');row.append(el('strong',a.delivery_date+' · '+a.shift_start),el('span',a.vehicle_id));const button=el('button',text('open'));button.type='button';button.dataset.assignment=a.id;button.onclick=()=>openRoute(a.id);row.append(button);$('routes').append(row)}if(!data.assignments.length)$('routes').textContent=text('empty')}
- renderManifest()
+ renderManifest();renderOffline()
 }
 async function call(path,options={}){
  const response=await fetch('/api/v1/driver'+path,{cache:'no-store',...options,signal:controller?.signal});
@@ -256,6 +374,8 @@ function openRoute(id){
 $('loginForm').onsubmit=e=>{e.preventDefault();if(busy)return;const token=$('token').value;$('token').value='';action(async generation=>{await call('/session/login',post({token}));if(generation!==epoch)return;uncertainAssignment=null;unavailableConfirmed=false;offset=0;await load(generation)})};
 function signOut(){
  if(busy)return;
+ if(offlineQueue.length&&!confirm(ow('discardConfirm')))return;
+ offlineQueue=[];offlineSnapshot=null;offlineStatus='';
  logoutPending=true;resetPrivate();
  action(async generation=>{
   const result=await call('/session/logout',{method:'POST'});
@@ -273,10 +393,10 @@ $('clearDate').onclick=()=>{filter='';$('deliveryDate').value='';offset=0;select
 $('previous').onclick=()=>{offset=Math.max(0,offset-size);action(load)};
 $('next').onclick=()=>{offset+=size;action(load)};
 for(const key of ['de','en'])$(key).onclick=()=>{lang=key;try{localStorage.setItem('routepilot_language',lang)}catch(_){}render()};
-window.addEventListener('offline',()=>{interrupt();status=logoutPending?'logoutFailed':'offline';render()});
-window.addEventListener('online',()=>{if(!busy)action(load)});
-window.addEventListener('pagehide',()=>{interrupt();$('token').value=''});
+window.addEventListener('offline',()=>{offlineSnapshot=captureOffline();interrupt();status=logoutPending?'logoutFailed':'offline';render()});
+window.addEventListener('online',()=>{offlineSnapshot=null;offlineStatus='';if(!busy&&!logoutPending)action(load);else render()});
+window.addEventListener('pagehide',()=>{offlineSnapshot=null;offlineQueue=[];offlineStatus='';interrupt();$('token').value=''});
 window.addEventListener('pageshow',e=>{if(e.persisted&&!busy)action(load)});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){interrupt()}else if(!busy)action(load)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){offlineSnapshot=null;interrupt()}else if(!busy&&navigator.onLine&&!logoutPending)action(load);else render()});
 action(async generation=>{try{await load(generation)}catch(e){if(e.status!==401)throw e}},{initial:true});
 </script></body></html>
