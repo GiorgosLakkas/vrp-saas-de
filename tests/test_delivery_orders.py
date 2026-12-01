@@ -82,6 +82,8 @@ const a={reference:'A',status:'open',lat:48,lon:11,demand:2,service_seconds:60,e
 const b={...a,reference:'B',status:'cancelled'};
 assert.deepEqual(ledgerPlanOrders([a,b],[]),[{id:'A',lat:48,lon:11,demand:2,service_seconds:60,earliest_seconds:null,latest_seconds:600,priority:4}]);
 assert.equal(ledgerPlanOrders([a],[{id:'A'}]),null);
+assert.equal(ledgerPlanOrders([a,{...a}],[]),null);
+assert.equal(ledgerPlanOrders([{...a,reference:''}],[]),null);
 assert.equal(ledgerPlanOrders([b],[]),null);
 assert.equal(ledgerPlanOrders([a],Array.from({length:250},(_,i)=>({id:String(i)}))),null);
 """
