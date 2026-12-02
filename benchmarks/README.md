@@ -302,3 +302,10 @@ future changes need a measured root cause, safe cancellation and
 regression evidence. The complete multi-seed scale series, live OSRM
 validation, comparable VRPTW reference results and production concurrency
 testing remain outstanding.
+
+
+## Sprint 19C — Local hardware acceptance
+
+See [the disposable regional campaign and operator checklist](../docs/SPRINT19C.md).
+The opt-in runner reuses the real-road and sustained-load harnesses; no actual
+hardware capacity or SLA is established by its synthetic unit tests.
