@@ -13,7 +13,7 @@ import os
 import numpy as np
 import pytest
 
-from app.services.osrm import fetch_osrm_matrices_ex, fetch_route_geometry_ex
+from app.services.osrm import OSRMError, fetch_osrm_matrices_ex, fetch_route_geometry_ex
 
 
 @pytest.mark.skipif(not os.environ.get("OSRM_BASE_URL"),
@@ -49,5 +49,25 @@ def test_real_osrm_munich_matrix_and_route_geometry():
         assert source == "osrm", "Returned fallback geometry instead of roads"
         assert len(geometry) > 4
         assert all(len(pair) == 2 for pair in geometry)
+
+    asyncio.run(check())
+
+
+@pytest.mark.skipif(not os.environ.get("OSRM_BASE_URL") or
+                    os.environ.get("ROUTEPILOT_TEST_REGIONAL_OSRM") != "1",
+                    reason="Explicitly opt in only with a Bavaria-only graph")
+def test_regional_osrm_rejects_distant_berlin_stop():
+    url = os.environ["OSRM_BASE_URL"]
+    coords = [(11.5820, 48.1351), (13.4050, 52.5200)]
+
+    async def check():
+        with pytest.raises(OSRMError, match="NoSegment"):
+            await fetch_osrm_matrices_ex(coords, url, use_fallback=False)
+        matrix = await fetch_osrm_matrices_ex(coords, url)
+        assert matrix.source == "fallback"
+        assert "NoSegment" in matrix.note
+        geometry, source = await fetch_route_geometry_ex(coords, url)
+        assert source == "straight_line"
+        assert geometry == [list(point) for point in coords]
 
     asyncio.run(check())

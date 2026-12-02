@@ -20,6 +20,8 @@ Resilience:
   variant reports which source produced the numbers so callers can say so.
 - Requests larger than OSRM's table-size limit (default 100 coordinates) are
   split into source x destination blocks and fetched concurrently.
+- Both table and route requests bound the per-coordinate road snap search.
+  A distant address must not be silently snapped across a regional graph boundary.
 """
 
 from __future__ import annotations
@@ -44,6 +46,8 @@ ASYMMETRY_AMPLITUDE = 0.04
 one-way streets / turn penalties), so d[i, j] != d[j, i]."""
 
 DEFAULT_MAX_TABLE_SIZE = 100
+MAX_ROAD_SNAP_DISTANCE_M = 1000
+"""Conservative initial maximum snap search radius, not a coverage boundary."""
 _MAX_CONCURRENT_REQUESTS = 4
 
 Coordinate = tuple[float, float]
@@ -126,6 +130,27 @@ def _coord_path(coords: Sequence[Coordinate]) -> str:
     return ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in coords)
 
 
+def _snap_radiuses(coords: Sequence[Coordinate]) -> str:
+    """One finite search radius per coordinate (including tiled duplicates)."""
+    return ";".join([str(MAX_ROAD_SNAP_DISTANCE_M)] * len(coords))
+
+
+def _raise_for_osrm_status(response: httpx.Response) -> None:
+    # OSRM normally returns NoSegment with HTTP 400. Preserve the actionable
+    # coverage diagnosis without including customer coordinates in this error.
+    if response.status_code == 400:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and body.get("code") == "NoSegment":
+            raise OSRMError(
+                f"NoSegment: at least one location cannot snap to a road "
+                f"within {MAX_ROAD_SNAP_DISTANCE_M} m; check address or graph coverage"
+            )
+    response.raise_for_status()
+
+
 async def _fetch_block(
     client: httpx.AsyncClient,
     base_url: str,
@@ -135,7 +160,7 @@ async def _fetch_block(
     sem: asyncio.Semaphore,
 ) -> tuple[np.ndarray, np.ndarray]:
     url = f"{base_url}/table/v1/driving/{_coord_path(coords)}"
-    params = {"annotations": "duration,distance"}
+    params = {"annotations": "duration,distance", "radiuses": _snap_radiuses(coords)}
     if sources is not None:
         params["sources"] = ";".join(map(str, sources))
     if destinations is not None:
@@ -143,7 +168,7 @@ async def _fetch_block(
 
     async with sem:
         response = await client.get(url, params=params)
-    response.raise_for_status()
+    _raise_for_osrm_status(response)
     body = response.json()
     if body.get("code") != "Ok":
         raise OSRMError(f"OSRM answered code={body.get('code')!r}: {body.get('message', '')}")
@@ -303,9 +328,10 @@ async def fetch_route_geometry_ex(
         response = await http.get(
             osrm_base_url.rstrip("/") + "/route/v1/driving/" +
             _coord_path(coordinates),
-            params={"overview": "full", "geometries": "geojson"},
+            params={"overview": "full", "geometries": "geojson",
+                    "radiuses": _snap_radiuses(coordinates)},
         )
-        response.raise_for_status()
+        _raise_for_osrm_status(response)
         payload = response.json()
         if payload.get("code") != "Ok" or not payload.get("routes"):
             raise OSRMError("route geometry unavailable")
