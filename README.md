@@ -84,6 +84,7 @@ Docker uses a separate database volume unless explicitly configured.
 - [Sprint 19A: explicit booking allocations](docs/SPRINT19A.md)
 - [Sprint 19B: booking lifecycle reconciliation](docs/SPRINT19B.md)
 - [Sprint 19C: regional hardware acceptance](docs/SPRINT19C.md)
+- [Sprint 19D: regional routing snap safeguards](docs/SPRINT19D.md)
 
 Do not use disposable test TLS certificates, test credentials or the
 development Compose defaults for a public deployment. Never commit real

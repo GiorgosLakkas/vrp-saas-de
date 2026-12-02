@@ -19,6 +19,8 @@ import pytest
 
 from app.services.osrm import (
     ASYMMETRY_AMPLITUDE,
+    MAX_ROAD_SNAP_DISTANCE_M,
+    fetch_route_geometry_ex,
     ROAD_CIRCUITY_FACTOR,
     URBAN_SPEED_MS,
     OSRMError,
@@ -173,6 +175,7 @@ def test_osrm_request_format_and_parsing():
     req = seen[0]
     assert req.url.path == "/table/v1/driving/11.575500,48.137400;11.560000,48.140300;11.460000,48.150000"
     assert req.url.params["annotations"] == "duration,distance"
+    assert req.url.params["radiuses"] == ";".join([str(MAX_ROAD_SNAP_DISTANCE_M)] * len(coords))
     exp_dur, exp_dist = fallback_matrices(coords)
     assert np.allclose(res.duration_matrix, exp_dur) and np.allclose(res.distance_matrix, exp_dist)
     assert res.duration_matrix.dtype == res.distance_matrix.dtype == np.float64
@@ -188,6 +191,7 @@ def test_oversized_request_is_chunked_and_reassembled_exactly():
     for req in seen:
         n_coords = len(req.url.path.split("/table/v1/driving/")[1].split(";"))
         assert n_coords <= 10
+        assert req.url.params["radiuses"].split(";") == [str(MAX_ROAD_SNAP_DISTANCE_M)] * n_coords
     exp_dur, exp_dist = fallback_matrices(coords)
     assert np.allclose(res.duration_matrix, exp_dur) and np.allclose(res.distance_matrix, exp_dist)
     assert np.all(np.diag(res.duration_matrix) == 0.0)
@@ -267,3 +271,52 @@ def test_trailing_slash_in_base_url_is_handled():
 
     assert run(go()).source == "osrm"
     assert seen[0].url.path.startswith("/table/v1/driving/")  # no '//' prefix
+
+
+@pytest.mark.parametrize("max_table_size", [100, 4])
+def test_outside_graph_no_segment_never_returns_road_matrix(max_table_size):
+    # Berlin stop on a Munich-only graph, simulated by a NoSegment reply.
+    coords = [MARIENPLATZ, HAUPTBAHNHOF, PASING, (13.405, 52.52)]
+    def mutate(request):
+        if "13.405000,52.520000" in request.url.path:
+            return httpx.Response(400, json={"code": "NoSegment",
+                                             "message": "Could not find a matching segment"})
+        return None
+
+    result = run(_fetch(mock_osrm(mutate=mutate), coords,
+                        max_table_size=max_table_size))
+    assert result.source == "fallback"
+    assert "NoSegment" in result.note
+    assert "graph coverage" in result.note
+    assert "13.405" not in result.note
+    assert np.array_equal(result.distance_matrix, fallback_matrices(coords)[1])
+    with pytest.raises(OSRMError, match="NoSegment"):
+        run(_fetch(mock_osrm(mutate=mutate), coords,
+                   max_table_size=max_table_size, use_fallback=False))
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_geometry_snap_radius_and_provenance(status):
+    coords = [MARIENPLATZ, HAUPTBAHNHOF, MARIENPLATZ]
+    road = [[11.5755, 48.1374], [11.57, 48.14], [11.56, 48.1403],
+            [11.57, 48.14], [11.5755, 48.1374]]
+
+    def handler(request):
+        assert request.url.params["radiuses"].split(";") == [
+            str(MAX_ROAD_SNAP_DISTANCE_M)] * len(coords)
+        if status == 400:
+            return httpx.Response(status, json={"code": "NoSegment"})
+        return httpx.Response(200, json={"code": "Ok", "routes": [
+            {"geometry": {"coordinates": road}}]})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await fetch_route_geometry_ex(coords, "http://osrm.test", client=client)
+
+    geometry, source = run(check())
+    if status == 200:
+        assert source == "osrm"
+        assert geometry == road
+    else:
+        assert source == "straight_line"
+        assert geometry == [list(pair) for pair in coords]
