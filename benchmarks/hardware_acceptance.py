@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -53,13 +54,27 @@ def resource_sample(root):
             "checkout_free_gib":shutil.disk_usage(root).free/1024**3}
 
 
+def validate_resources(memory, docker_memory_bytes, free_bytes):
+    """Provisional safety floors, not a capacity measurement."""
+    if memory["MemTotal"] < 7000 or memory["MemAvailable"] < 4096:
+        raise RuntimeError("Insufficient available Linux memory for this initial campaign")
+    if type(docker_memory_bytes) is not int or docker_memory_bytes < 7000 * 1024**2:
+        raise RuntimeError("Docker must report at least 7000 MiB memory for this initial campaign")
+    if free_bytes < 35 * 1024**3:
+        raise RuntimeError("At least 35 GiB free checkout storage required for this trial")
+
+
 def preflight(root,env):
     if platform.system()!="Linux":
         raise RuntimeError("Run on Linux or inside WSL2, not native Windows")
     if (root/".env").exists() or (root/"osrm-data").exists():
         raise RuntimeError("Use a fresh dedicated checkout without .env or osrm-data")
-    if not shutil.which("docker") or not shutil.which("git"):
-        raise RuntimeError("Docker Engine/Compose and Git required")
+    if sys.version_info < (3, 11):
+        raise RuntimeError("Python 3.11 or newer required")
+    if any(not shutil.which(name) for name in ("docker", "git", "curl")):
+        raise RuntimeError("Docker Engine/Compose, Git and curl required")
+    if any(importlib.util.find_spec(name) is None for name in ("httpx", "numpy")):
+        raise RuntimeError("Install httpx and numpy in the dedicated Python environment")
     if not (root/"tests/integration/compose.yml").is_file():
         raise RuntimeError("Integration Compose overlay missing")
     def checked(*args):
@@ -81,10 +96,7 @@ def preflight(root,env):
             except OSError as exc:
                 raise RuntimeError("Required loopback port already occupied: "+str(port)) from exc
     memory=meminfo()
-    if memory["MemTotal"]<7000 or memory["MemAvailable"]<4096:
-        raise RuntimeError("Insufficient available Linux memory for this initial campaign")
-    if shutil.disk_usage(root).free<35*1024**3:
-        raise RuntimeError("At least 35 GiB free checkout storage required for this trial")
+    validate_resources(memory, docker.get("MemTotal"), shutil.disk_usage(root).free)
     return {"revision":checked("git","rev-parse","HEAD"),
             "platform":platform.platform(),"machine":platform.machine(),
             "python":platform.python_version(),"logical_cpus":os.cpu_count(),
@@ -170,19 +182,33 @@ def file_sha(path):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--confirm-disposable-local-host",required=True,action="store_true")
-    parser.add_argument("--osrm-image",required=True,help="Explicit OSRM image tag or preferably verified digest")
+    parser.add_argument("--preflight-only",action="store_true",
+                        help="Check local prerequisites without downloads, containers or reports on disk")
+    parser.add_argument("--osrm-image",help="Required for campaign: explicit OSRM tag or verified digest")
     parser.add_argument("--requests",type=int,default=4,choices=(2,4,8))
     args=parser.parse_args()
-    if not re.fullmatch(r"ghcr\.io/project-osrm/osrm-backend(?::[A-Za-z0-9._-]+|@sha256:[a-f0-9]{64})",args.osrm_image):
+    if not args.preflight_only and not args.osrm_image:
+        parser.error("--osrm-image required for the full campaign")
+    if args.osrm_image and not re.fullmatch(r"ghcr\.io/project-osrm/osrm-backend(?::[A-Za-z0-9._-]+|@sha256:[a-f0-9]{64})",args.osrm_image):
         parser.error("Use an explicit official OSRM image tag or digest")
     env={k:v for k,v in os.environ.items() if not k.startswith(("ROUTEPILOT_","COMPOSE_","OSRM_","DOCKER_HOST","DOCKER_CONTEXT")) and k!="DATABASE_PATH"}
-    env.update(COMPOSE_PROJECT_NAME="routepilot-load-hw-"+uuid4().hex[:12],OSRM_IMAGE=args.osrm_image,
+    env.update(COMPOSE_PROJECT_NAME="routepilot-load-hw-"+uuid4().hex[:12],OSRM_IMAGE=args.osrm_image or "",
                ROUTEPILOT_DEPLOYMENT_MODE="development",ROUTEPILOT_PUBLIC_ORIGIN="http://localhost:8000",
                PHOTON_BASE_URL="http://127.0.0.1:9/",CORS_ALLOWED_ORIGINS="")
     # Do not silently switch a configured remote Docker endpoint to local.
     if os.environ.get("DOCKER_HOST") or os.environ.get("DOCKER_CONTEXT"):
         parser.error("Unset Docker endpoint overrides; verify a disposable local context")
-    meta=preflight(ROOT,env)
+    try:
+        meta=preflight(ROOT,env)
+    except (RuntimeError,OSError,ValueError,subprocess.SubprocessError,KeyError) as exc:
+        # Avoid dumping Docker commands or environment details on failure.
+        detail = str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__
+        print(json.dumps({"preflight":"failed","reason":detail,"launch_approved":False}),file=sys.stderr)
+        return 1
+    if args.preflight_only:
+        print(json.dumps({"preflight":"passed","host":meta,"launch_approved":False,
+                          "limitations":"Prerequisites only; manually verify Windows host disk, Docker storage, battery and cooling. No graph or workload measured."},indent=2))
+        return 0
     out=ROOT/"reports"/"sprint19c"/env["COMPOSE_PROJECT_NAME"]
     out.mkdir(parents=True,exist_ok=False)
     report={"schema_version":1,"started_at":datetime.now(timezone.utc).isoformat(),
