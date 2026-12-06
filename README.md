@@ -89,6 +89,7 @@ Docker uses a separate database volume unless explicitly configured.
 - [Sprint 19F: integrated pilot readiness assessment](docs/SPRINT19F.md)
 - [Sprint 20A: Windows laptop setup and preflight](docs/SPRINT20A.md)
 - [Sprint 20B: observed regional development hardware results](docs/SPRINT20B.md)
+- [Sprint 21A: private production-mode smoke observations](docs/SPRINT21A.md)
 
 Do not use disposable test TLS certificates, test credentials or the
 development Compose defaults for a public deployment. Never commit real
