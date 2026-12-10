@@ -58,6 +58,15 @@ Backup files are mode 0600 and published without replacing existing files.
 Keep them encrypted, access-controlled, off-host and outside web roots;
 the default backups directory is ignored by Git and Docker build context.
 
+`scripts/encrypted_backup.sh` wraps the commands above with GPG encryption
+(public-key via `ROUTEPILOT_BACKUP_GPG_RECIPIENT`, or a weaker symmetric
+passphrase fallback) and prints elapsed time, so a backup is encrypted before
+it leaves this machine and a drill produces an RPO/RTO number instead of a
+guess. It still does not perform off-host transfer (destinations vary per
+operator) or the app-level verification below - see Sprint 21C for what it
+does and does not establish. `bash scripts/encrypted_backup.sh` with no
+arguments prints usage for both the `backup` and `drill` subcommands.
+
 After restoration, independently verify schema, tenant isolation, accounts,
 plans and optimization history before switching traffic. Restored credential
 digests and sessions may resurrect previously revoked access; revoke/rotate
