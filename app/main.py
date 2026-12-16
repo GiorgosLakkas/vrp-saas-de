@@ -343,5 +343,5 @@ def dashboard(request: Request):
             return HTMLResponse("Dashboard assets missing. Run scripts/build_frontend.sh.", status_code=503)
         html = html.replace('<script src="https://cdn.tailwindcss.com"></script>',
                             '<link rel="stylesheet" href="/assets/tailwind.css">')
-        html = html.replace("https://unpkg.com/maplibre-gl@4.7.1/dist/", "/assets/")
+        html = html.replace("https://unpkg.com/maplibre-gl@5.24.1/dist/", "/assets/")
     return HTMLResponse(html)

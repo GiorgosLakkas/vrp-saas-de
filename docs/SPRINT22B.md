@@ -39,19 +39,38 @@ matched in the PyPI advisory data on that date; it does not establish safety.
 
 ### Frontend (`npm audit --package-lock-only`, build lock)
 
-One **critical** advisory remains, **unresolved and not suppressed**:
-`maplibre-gl` GHSA-jrc7-96c5-q579, "XSS Sanitizer Bypass in DOM.sanitize()",
-reported for all versions `<5.24.1`. The only fix is a semver-major upgrade
-(4.7.1 → 5.24.1+), which changes the dispatcher map library and therefore
-needs its own reviewed change and browser testing, not a lock sprint.
+One **critical** advisory: `maplibre-gl` GHSA-jrc7-96c5-q579, "XSS Sanitizer
+Bypass in DOM.sanitize()", reported for all versions `<5.24.1`. The only fix
+is a semver-major upgrade.
 
-Exposure assessment (an interpretation, not a proof): the 4.7.1 source and
-dist contain no `sanitize` function, so the specific bypass appears to be in
-code that 4.7.1 does not ship; the advisory range is broader than the affected
-function. In 4.7.1, `Popup.setHTML()` assigns `innerHTML` directly, so the
-dashboard's only popup call relies on the app's own `esc()` escaping of stop
-IDs, vehicle IDs and depot address. The finding stays visible in every
-dependency-evidence run until the upgrade is decided.
+Exposure assessment of the old version (an interpretation, not a proof): the
+4.7.1 source and dist contain no `sanitize` function, so the specific bypass
+appears to be in code 4.7.1 does not ship. In 4.7.1, `Popup.setHTML()` assigns
+`innerHTML` directly, so the dashboard's only popup call relied on the app's own
+`esc()` escaping of stop IDs, vehicle IDs and depot address.
+
+**Remediation (approved by the product owner for this sprint):** upgraded
+`maplibre-gl` 4.7.1 → **5.24.1**, the first patched release in the 5.x line
+(not 6.x, to keep the jump to one major version). Only the maplibre-gl
+dependency subtree changed in the lock (112 → 99 packages; tailwindcss tree
+untouched); `npm audit` on the new lock reports **0 vulnerabilities**. The
+dashboard's CDN fallback URL and the server-side `/assets/` rewrite in
+`app/main.py` were updated to the same version. No dashboard JavaScript needed
+changes: it uses only `Map`, `NavigationControl`, `Marker`, `Popup.setHTML`,
+`LngLatBounds`, `fitBounds`, `flyTo`, `getStyle`, `isStyleLoaded`,
+`addSource/addLayer` and `removeLayer/removeSource`.
+
+Browser verification of the upgrade (Chrome 158 headless with Playwright,
+locally built image, required-auth mode serving the self-hosted assets, all
+non-local requests blocked as in CI): sign-in, `maplibregl.getVersion()` =
+5.24.1, the style loads, CSV import shows depot + 4 stop markers, optimisation
+draws the route line layer and fits bounds, re-optimisation removes and
+re-adds route layers/sources cleanly, the popup for a stop whose ID is
+`<img src=x onerror=...>` renders it as escaped text (no element, handler not
+executed), language switch works; **no page errors and no CSP violations**. The
+only console errors were the deliberately blocked OpenStreetMap tile requests.
+CI's Chromium browser smoke (container-integration and production-acceptance)
+runs the full dispatcher and driver workflows against the new build.
 
 ### Licences (declared package metadata only, not legal review)
 
@@ -59,8 +78,10 @@ dependency-evidence run until the upgrade is decided.
   (`certifi`), numpy's mixed permissive set, LLVM exception (`llvmlite`), and
   **LGPL-3.0-only for `psycopg` / `psycopg-binary`** (used unmodified as a
   library; still requires the legal review gate).
-- Frontend build tree (112 packages): MIT 80, ISC 21, BSD-3-Clause 6,
-  BSD-2-Clause 2, Apache-2.0 2, BlueOak-1.0.0 1 (`isexe`, build tool only).
+- Frontend build tree after the upgrade (99 packages): MIT 72, ISC 16,
+  BSD-3-Clause 5, BSD-2-Clause 3, Apache-2.0 2, MIT OR Apache-2.0 1
+  (`@maplibre/mlt`). Before the upgrade (112): the same families plus
+  BlueOak-1.0.0 (`isexe`, build tool only, no longer present).
   Only `maplibre-gl` (BSD-3-Clause) and generated Tailwind CSS (MIT) are shipped.
 - Native libraries bundled inside wheels (OpenBLAS in numpy, LLVM in llvmlite,
   libpq/OpenSSL in psycopg-binary) and Debian packages in the base images are
@@ -73,7 +94,7 @@ dependency-evidence run until the upgrade is decided.
 |---|---|---|
 | Python app deps | `requirements.txt` minimum ranges | `requirements.in` (the same ranges, renamed) → `requirements.txt`, pip-compile output: 29 exact pins with sha256 hashes for every published file (Linux and macOS) |
 | Installer tooling | whatever the base image had (pip 24.0, setuptools 79.0.1) | `requirements-bootstrap.in` → hashed `requirements-bootstrap.txt` (pip 26.3.1, setuptools 84.2.1) |
-| Frontend | temporary `package.json`, lock resolved at every build | committed `frontend/package.json` (exact versions) + `frontend/package-lock.json` (v3, sha512 integrity, registry.npmjs.org only); build uses `npm ci` |
+| Frontend | temporary `package.json`, lock resolved at every build; maplibre-gl 4.7.1 | committed `frontend/package.json` (exact versions) + `frontend/package-lock.json` (v3, sha512 integrity, registry.npmjs.org only); build uses `npm ci`; maplibre-gl 5.24.1, tailwindcss 3.4.17 unchanged |
 | Node base | `node:22-slim` | `node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070` |
 | Python base | `python:3.11-slim` | `python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34` |
 | OSRM default | `osrm-backend:latest` | `ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b` |
@@ -82,10 +103,11 @@ Locked Python versions are exactly what CI installed from the old ranges on
 16 December 2026, e.g. numpy 2.4.6, numba 0.68.1, llvmlite 0.50.0, highspy
 1.16.1, fastapi 0.168.1, starlette 1.10.0, pydantic 2.14.4, httpx 0.29.0,
 uvicorn 0.58.0, psycopg 3.3.10, pytest 9.2.0. Nothing was upgraded except the
-two installer packages above. The frontend lock resolves the same 111-package
-tree, and the image's `maplibre-gl.js`, `maplibre-gl.css` and `tailwind.css`
-are byte-identical to the previous build (sha256 `be9633c4…`, `576b085f…`,
-`55e5139d…`).
+two installer packages above. The frontend lock was first committed with the
+unchanged 4.7.1 tree (assets byte-identical to the previous build), then
+maplibre-gl alone was upgraded to 5.24.1 (section 1). `tailwind.css` is still
+byte-identical (sha256 `55e5139d…`); the new `maplibre-gl.js` / `.css` are
+sha256 `a9c9e2aa…` / `ab1e70d5…`.
 
 All digests are multi-architecture OCI index digests (amd64 and arm64), so the
 same pin works on the Huawei (amd64), GitHub runners and Apple Silicon Docker.
@@ -150,8 +172,10 @@ Dependencies change only through a reviewed pull request:
 
 ## 5. Remaining limitations
 
-- **maplibre-gl critical advisory unresolved** (see section 1); needs a
-  separate, browser-tested upgrade decision.
+- maplibre-gl 5.24.1 is one major version behind the current 6.x line; it is
+  patched for the reported advisory, but 5.x maintenance lifetime should be
+  watched. Map tiles are not loaded in automated tests (network blocked), so
+  tile rendering itself is verified only manually.
 - Base-image OS packages (Debian) are pinned by digest but not scanned for
   CVEs; pinning also freezes their security updates. Digests must be refreshed
   deliberately (suggested: monthly or on a relevant advisory).
