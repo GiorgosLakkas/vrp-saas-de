@@ -352,6 +352,10 @@ Keep this separation strict:
   `local_search_step()` checks before invoking a compiled scan, not during
   it; route construction and some HiGHS setup/finalization can also exceed
   a soft deadline. Real hard timeouts require worker isolation.
+- Sprint 22D (docs/SPRINT22D.md): issue #12's overrun was a first-call
+  Numba compile of a read-only-matrix signature inside the timed solve.
+  Any new kernel argument type needs a warm-up outside timed work;
+  `tests/test_solver_deadline.py` checks this by signature, not by time.
 - `benchmarks/baselines.py` includes measured phase metrics on RoutePilot
   comparison rows. `benchmarks/phase_diagnostics.py` summarizes **actual**
   comparative CVRP JSON reports; do not fabricate timing data.

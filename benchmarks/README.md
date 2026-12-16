@@ -297,6 +297,11 @@ benchmarks, and their total can differ from overall repair wall time
 because additional evaluation and orchestration occurs outside these
 sub-stages.
 
+**Sprint 22D root cause (docs/SPRINT22D.md):** the 12-order overrun was
+Numba compiling `_cost_benefit_kernel` for the read-only fixture duration
+matrix inside the first timed repair; `warm_routepilot_benchmark()` covers
+it and `tests/test_solver_deadline.py` guards it without timing thresholds.
+
 **Issue #12 is not closed:** the nominal solve limit remains soft;
 future changes need a measured root cause, safe cancellation and
 regression evidence. The complete multi-seed scale series, live OSRM
