@@ -31,7 +31,7 @@ services:
     cap_drop:
       - ALL
   osrm:
-    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:latest}
+    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b}
     profiles: ["routing"]
     command: osrm-routed --algorithm mld /data/routepilot.osrm
     volumes:
@@ -42,7 +42,7 @@ services:
     security_opt:
       - no-new-privileges:true
   osrm-prepare:
-    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend:latest}
+    image: ${OSRM_IMAGE:-ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b}
     profiles: ["preprocess"]
     entrypoint: ["/bin/sh", "-ec"]
     command:

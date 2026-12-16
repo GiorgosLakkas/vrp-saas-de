@@ -21,6 +21,10 @@ python -m pip install -r requirements.txt
 ROUTEPILOT_AUTH_MODE=local ROUTEPILOT_WORKER_MODE=thread ROUTEPILOT_JOB_STORE=memory OSRM_BASE_URL="" python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
+`requirements.txt` is a hash-locked file generated from `requirements.in`;
+pip installs exactly the reviewed versions. Change dependencies only with
+`bash scripts/lock_python.sh` (see docs/SPRINT22B.md).
+
 Open http://localhost:8000 once application startup completes. Load the
 60-stop demo. First startup may compile solver kernels; offline routing
 is for development and estimates only. Local mode is unowned/unmetered,

@@ -507,7 +507,8 @@ Keep this separation strict:
 - Fix OSRM download staging to rename the actual region-specific .part file;
   preprocess and serve the same routepilot.osrm graph. Download-only does not
   remove the existing graph. OSRM_IMAGE permits pinning a tested image;
-  existing default is latest, not a reproducible digest.
+  existing default is latest, not a reproducible digest (default pinned to
+  a verified digest in Sprint 22B, docs/SPRINT22B.md).
 - The container integration CI workflow builds the actual API image and runs
   Docker Compose with an isolated worker, required authentication, PostgreSQL
   16 and a real OSRM engine. The tiny generated OSM graph is fictional: it
@@ -549,7 +550,8 @@ Keep this separation strict:
   missing assets rather than loading external JS and applies a self-only
   script CSP (existing inline dashboard JS still allowed). Local source
   development requires bash scripts/build_frontend.sh with Node/npm.
-  Dependency transitive versions are not locked; complete CSP/XSS audit and
+  Dependency transitive versions are not locked (locked in Sprint 22B,
+  docs/SPRINT22B.md); complete CSP/XSS audit and
   production TLS/proxy configuration remain outstanding.
 - Workspace header displays company/role and sign-out. Isolated mode submits
   async jobs, polls truthful status, enables cancellation only when allowed,

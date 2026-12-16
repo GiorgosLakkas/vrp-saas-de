@@ -1,0 +1,9 @@
+{
+  "name": "routepilot-frontend-build",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "maplibre-gl": "4.7.1",
+    "tailwindcss": "3.4.17"
+  }
+}

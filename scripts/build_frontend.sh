@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Build pinned browser assets locally; no CDN JavaScript in authenticated mode.
+# Build locked browser assets locally; no CDN JavaScript in authenticated mode.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$ROOT/app/static/vendor"
-printf '%s\n' '{"name":"routepilot-frontend-build","version":"1.0.0","private":true}' > "$TMP/package.json"
-npm install --prefix "$TMP" --no-audit --no-fund --save-exact maplibre-gl@4.7.1 tailwindcss@3.4.17
-# Record the exact resolved tree from this build, not a separately resolved audit.
+# Sprint 22B: install exactly the committed, reviewed lock (integrity-checked).
+# npm ci fails instead of re-resolving if package.json and the lock disagree.
+# Update deliberately with scripts/lock_frontend.sh, never inside this build.
+cp "$ROOT/frontend/package.json" "$ROOT/frontend/package-lock.json" "$TMP/"
+npm ci --prefix "$TMP" --no-audit --no-fund
+# Record the exact installed tree from this build, not a separately resolved audit.
 if [[ -n "${ROUTEPILOT_FRONTEND_EVIDENCE_DIR:-}" ]]; then
   mkdir -p "$ROUTEPILOT_FRONTEND_EVIDENCE_DIR"
   cp "$TMP/package.json" "$TMP/package-lock.json" "$ROUTEPILOT_FRONTEND_EVIDENCE_DIR/"

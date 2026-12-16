@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 25
     env:
       COMPOSE_PROJECT_NAME: routepilot-beta-acceptance
-      OSRM_IMAGE: ghcr.io/project-osrm/osrm-backend:latest
+      OSRM_IMAGE: ghcr.io/project-osrm/osrm-backend@sha256:e1929ae2818226284d7ef007329098a30851c11528ab3712bc9c8d68da78278b
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
