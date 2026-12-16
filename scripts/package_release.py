@@ -17,8 +17,10 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT_FILES={".dockerignore",".gitignore","CLAUDE.md","HANDOFF.md","README.md",
             "Dockerfile","docker-compose.yml","conftest.py","requirements.txt",
+            "requirements.in","requirements-bootstrap.in","requirements-bootstrap.txt",
             "requirements-benchmark-optional.txt"}
 DIRECTORIES={"app":{".py",".html",".css",".js"},
+             "frontend":{".json"},
              "benchmarks":{".py",".md"},
              "docs":{".md"},
              "scripts":{".py",".sh"},

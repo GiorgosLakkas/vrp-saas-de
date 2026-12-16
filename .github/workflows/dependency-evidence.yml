@@ -26,6 +26,8 @@ jobs:
         run: |
           mkdir -p reports/sprint15e/frontend
           printf '%s\n' "$GITHUB_SHA" > reports/sprint15e/revision.txt
+          grep '^FROM ' Dockerfile > reports/sprint15e/base-images.txt
+          cp requirements.in requirements.txt requirements-bootstrap.txt reports/sprint15e/
           docker build --pull -t routepilot-audit:local .
           docker image inspect routepilot-audit:local --format '{{json .Id}} {{.Architecture}} {{.Size}}' > reports/sprint15e/api-image.txt
           docker run --rm --entrypoint python routepilot-audit:local -m pip freeze --all > reports/sprint15e/python-resolved.txt
@@ -36,6 +38,30 @@ jobs:
       - name: Verify installed Python dependency consistency
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: docker run --rm --entrypoint python routepilot-audit:local -m pip check
+      - name: Verify image matches the committed locks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python - <<'PY'
+          import re
+          norm = lambda n: re.sub(r"[-_.]+", "-", n).lower()
+          def pins(path):
+              out = {}
+              for line in open(path):
+                  m = re.match(r"^([A-Za-z0-9_.-]+)==([^\s;\\]+)", line)
+                  if m:
+                      out[norm(m.group(1))] = m.group(2)
+              return out
+          locked = {**pins("requirements.txt"), **pins("requirements-bootstrap.txt")}
+          installed = pins("reports/sprint15e/python-resolved.txt")
+          # wheel is provided by the digest-pinned base image, not by a lock.
+          extra = {n: v for n, v in installed.items() if n not in locked and n != "wheel"}
+          wrong = {n: (installed.get(n), v) for n, v in locked.items() if installed.get(n) != v}
+          if extra or wrong:
+              raise SystemExit(f"Image differs from locks: unlocked={extra} mismatched={wrong}")
+          print(f"{len(locked)} locked Python distributions installed exactly")
+          PY
+          cmp frontend/package-lock.json reports/sprint15e/frontend/package-lock.json
+          echo "Frontend build used the committed package-lock.json"
       - name: Audit exact installed Python versions
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
@@ -52,8 +78,14 @@ jobs:
       - name: Record OSRM image provenance
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          docker pull ghcr.io/project-osrm/osrm-backend:latest
-          docker image inspect ghcr.io/project-osrm/osrm-backend:latest --format '{{json .RepoDigests}}' > reports/sprint15e/osrm-image.json
+          pinned="$(sed -n 's/.*${OSRM_IMAGE:-\(ghcr\.io\/project-osrm\/osrm-backend@sha256:[a-f0-9]\{64\}\)}.*/\1/p' docker-compose.yml | sort -u)"
+          test -n "$pinned" && test "$(printf '%s\n' "$pinned" | wc -l)" -eq 1
+          printf '%s\n' "$pinned" > reports/sprint15e/osrm-image-pinned.txt
+          docker pull "$pinned"
+          docker image inspect "$pinned" --format '{{json .RepoDigests}}' > reports/sprint15e/osrm-image.json
+          # Drift visibility only: builds and Compose never use the floating tag.
+          docker buildx imagetools inspect ghcr.io/project-osrm/osrm-backend:latest --format '{{json .Manifest.Digest}}' \
+            > reports/sprint15e/osrm-latest-upstream.json || echo '"unavailable"' > reports/sprint15e/osrm-latest-upstream.json
       - name: Publish audit evidence even on failure
         if: always()
         uses: actions/upload-artifact@v4
