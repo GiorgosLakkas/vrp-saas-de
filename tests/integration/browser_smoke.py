@@ -86,9 +86,18 @@ def main(base='http://localhost:8000', *, test_tls=False):
         expect(page.locator("#draftCurrent")).to_contain_text("v3", timeout=15000)
         page.locator("#closePlanning").click()
         # Simulate an allowance rejection without consuming a real attempt.
-        page.route("**/api/v1/optimization-jobs", lambda route: route.fulfill(status=429,content_type="application/json",body='{"detail":"Company monthly compute allowance exhausted"}') if route.request.method=="POST" else route.continue_(),times=1)
+        # Sprint 22C: Optimize first GETs the job list, so reject only the POST.
+        rejected = []
+        def reject_quota(route):
+            if route.request.method != "POST" or rejected:
+                return route.continue_()
+            rejected.append(route.request.url)
+            return route.fulfill(status=429,content_type="application/json",body='{"detail":"Company monthly compute allowance exhausted"}')
+        page.route("**/api/v1/optimization-jobs", reject_quota)
         page.locator("#optimize").click()
         expect(page.locator("#status")).to_contain_text("Monthly compute allowance exhausted")
+        page.unroute("**/api/v1/optimization-jobs", reject_quota)
+        assert len(rejected) == 1
         page.locator("#openHelp").click()
         assert "Last calculation error: quota" in page.locator("#supportReport").input_value()
         assert "=1+1" not in page.locator("#supportReport").input_value()

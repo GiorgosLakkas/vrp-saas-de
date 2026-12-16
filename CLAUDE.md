@@ -554,7 +554,8 @@ Keep this separation strict:
 - Workspace header displays company/role and sign-out. Isolated mode submits
   async jobs, polls truthful status, enables cancellation only when allowed,
   and rejects stale result rendering if the scenario changed. No percentage
-  estimate; no persistent job polling across reload or multi-tab coordination.
+  estimate. Reload/cross-tab awareness of outstanding jobs was added in
+  Sprint 22C (docs/SPRINT22C.md); results are never adopted across tabs.
 - Browser smoke uses actual Chromium against disposable Compose; verifies
   login, local map library, cookie properties, CSV upload, async solve,
   translation and logout. Tile network blocked in automated browser smoke.
