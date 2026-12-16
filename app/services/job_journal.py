@@ -5,12 +5,13 @@ file lock. Epoch checks fence writes from an obsolete supervisor.
 """
 import json
 import os
+import time
 from contextlib import contextmanager
 from uuid import uuid4
 
 from fastapi import HTTPException
 from app import db as history
-from app.services import storage, lifecycle
+from app.services import storage, lifecycle, entitlements, job_idempotency as keys
 from app.services.jobs import now, TERMINAL
 
 LOCK = 11601302
@@ -84,6 +85,7 @@ class Journal:
                               WHERE status='cancelling'""", (now(),))
                 for row in owners:
                     _prune(db,row["organization_id"])
+                db.execute("DELETE FROM optimization_job_requests WHERE expires_at<=?",(int(time.time()),))
         except BaseException:
             self.close()
             raise
@@ -107,21 +109,69 @@ class Journal:
             yield db
 
     def submit(self, owner, payload, max_per_owner=None):
+        return self.submit_request(owner,payload,max_per_owner)[0]
+
+    def submit_request(self, owner, payload, max_per_owner=None, *, request_key=None,
+                       request_hash=None, usage=None):
+        """Admit one job; returns (snapshot, replayed).
+
+        Key lookup, usage charge, idempotency record, admission decision and
+        job insert share one serialized transaction (advisory lock on
+        PostgreSQL, BEGIN IMMEDIATE on SQLite) plus a UNIQUE key constraint.
+        usage=(orders, vehicles) charges one monthly optimization attempt.
+        A queue/outstanding-limit rejection still commits the charge (the
+        documented attempt policy) but at most once per idempotency key.
+        """
+        if request_key is not None and request_hash is None:
+            raise ValueError("Idempotency key requires a request fingerprint")
+        rejection = None
         with self.transaction() as db:
             if owner is not None:
                 lifecycle.organization(db,owner,lock=True,require_active=True)
+            known = None
+            if request_key is not None:
+                scope, stamp = keys.scope(owner), int(time.time())
+                # An expired key is treated as never used.
+                db.execute("DELETE FROM optimization_job_requests WHERE scope=? AND expires_at<=?",(scope,stamp))
+                known = db.execute("SELECT * FROM optimization_job_requests WHERE scope=? AND request_key=?",
+                                   (scope,request_key)).fetchone()
+                if known is not None:
+                    if known["request_hash"] != request_hash:
+                        raise HTTPException(409,keys.CONFLICT)
+                    if known["job_id"] is not None:
+                        row = db.execute("SELECT * FROM optimization_jobs WHERE id=?",(known["job_id"],)).fetchone()
+                        if row is None:
+                            # Never silently create a second job for an unexpired key.
+                            raise HTTPException(410,keys.EXPIRED)
+                        return _snapshot(row),True
+                else:
+                    if usage is not None:
+                        entitlements.charge(db,owner,*usage,"optimization")
+                    db.execute("""INSERT INTO optimization_job_requests
+                                  (scope,request_key,organization_id,request_hash,job_id,created_at,expires_at)
+                                  VALUES (?,?,?,?,NULL,?,?)""",
+                               (scope,request_key,owner,request_hash,now(),stamp+keys.RETENTION_SECONDS))
+            elif usage is not None:
+                entitlements.charge(db,owner,*usage,"optimization")
             queued = db.execute("SELECT COUNT(*) AS n FROM optimization_jobs WHERE status='queued'").fetchone()["n"]
             if queued >= 8:
-                raise HTTPException(503,"Optimization job queue full",headers={"Retry-After":"1"})
-            if max_per_owner:
+                rejection = HTTPException(503,"Optimization job queue full",headers={"Retry-After":"1"})
+            elif max_per_owner:
                 where, params = history._scope(owner)
                 count = db.execute(f"SELECT COUNT(*) AS n FROM optimization_jobs WHERE {where} AND finished_at IS NULL", params).fetchone()["n"]
                 if count >= max_per_owner:
-                    raise HTTPException(429,"Company outstanding job limit reached",headers={"Retry-After":"5"})
-            job_id = uuid4().hex
-            db.execute("INSERT INTO optimization_jobs(id,organization_id,status,created_at,payload_json) VALUES (?,?,'queued',?,?)",
-                       (job_id,owner,now(),_json(payload)))
-            return _snapshot(db.execute("SELECT * FROM optimization_jobs WHERE id=?",(job_id,)).fetchone())
+                    rejection = HTTPException(429,"Company outstanding job limit reached",headers={"Retry-After":"5"})
+            if rejection is None:
+                job_id = uuid4().hex
+                db.execute("INSERT INTO optimization_jobs(id,organization_id,status,created_at,payload_json) VALUES (?,?,'queued',?,?)",
+                           (job_id,owner,now(),_json(payload)))
+                if request_key is not None:
+                    db.execute("UPDATE optimization_job_requests SET job_id=? WHERE scope=? AND request_key=?",
+                               (job_id,keys.scope(owner),request_key))
+                return _snapshot(db.execute("SELECT * FROM optimization_jobs WHERE id=?",(job_id,)).fetchone()),False
+        # Commit the charge and key record first; the client may retry the
+        # same key later without another charge.
+        raise rejection
 
     def claim(self):
         with self.transaction() as db:

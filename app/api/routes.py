@@ -36,7 +36,8 @@ import time
 from typing import Awaitable, Callable, Literal, Optional
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.services.osrm import MatrixResult, fetch_osrm_matrices_ex, fetch_route_geometry_ex
@@ -48,7 +49,7 @@ from app.services.solver_worker import (
 )
 from app import db
 from app.services.auth import Principal, principal
-from app.services import entitlements
+from app.services import entitlements, job_idempotency
 from app.services.durable_jobs import DurableJobManager
 from app.solver.engine import EngineConfig, SolverEngine, auto_duration_penalty_weight
 from app.solver.local_search import Phase1Config
@@ -618,24 +619,45 @@ async def submit_optimization_job(
     osrm_base_url: str = Depends(get_osrm_base_url),
     matrix_provider: MatrixProvider = Depends(get_matrix_provider),
     actor: Principal = Depends(principal),
+    idempotency_key: Optional[str] = Header(default=None, alias=job_idempotency.HEADER),
 ):
+    """Queue one optimization job.
+
+    Optional Idempotency-Key (Sprint 22A): a repeat with the same key and the
+    same normalized request returns the original job (header
+    Idempotent-Replayed: true) without another job, charge or history entry.
+    A different request returns 409; a pruned original job returns 410.
+    """
     manager = _job_manager(http_request)
-    await asyncio.to_thread(entitlements.reserve, actor.organization_id, len(request.orders), len(request.vehicles), 'optimization')
+    key = job_idempotency.validate(idempotency_key)
+    payload = request.model_dump(mode='json')
+    request_hash = job_idempotency.fingerprint(payload) if key is not None else None
+    usage = (len(request.orders), len(request.vehicles))
 
     if isinstance(manager, DurableJobManager):
-        return await manager.submit(actor.organization_id, request.model_dump(mode='json'))
+        # Charge, key and admission commit in one journal transaction.
+        snapshot, replayed = await manager.submit_request(
+            actor.organization_id, payload, request_key=key, request_hash=request_hash, usage=usage)
+    else:
+        async def execute():
+            result = await _optimize(
+                request, osrm_base_url, matrix_provider,
+                force_isolated=True, persist=False, organization_id=actor.organization_id,
+            )
+            return result.model_dump(mode="json")
 
-    async def execute():
-        result = await _optimize(
-            request, osrm_base_url, matrix_provider,
-            force_isolated=True, persist=False, organization_id=actor.organization_id,
-        )
-        return result.model_dump(mode="json")
+        async def persist_result(result):
+            await _persist_optimization(request, result, actor.organization_id)
 
-    async def persist_result(result):
-        await _persist_optimization(request, result, actor.organization_id)
+        async def charge():
+            await asyncio.to_thread(entitlements.reserve, actor.organization_id, *usage, 'optimization')
 
-    return manager.submit(execute, persist_result, organization_id=actor.organization_id).snapshot()
+        snapshot, replayed = await manager.submit_request(
+            execute, persist_result, organization_id=actor.organization_id,
+            request_key=key, request_hash=request_hash, charge=charge)
+    if replayed:
+        return JSONResponse(snapshot, status_code=202, headers={"Idempotent-Replayed": "true"})
+    return snapshot
 
 
 @router.get("/optimization-jobs")

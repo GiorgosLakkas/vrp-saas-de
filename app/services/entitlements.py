@@ -77,20 +77,34 @@ def reserve(owner, orders, vehicles, kind):
     with storage.connect() as db:
         if not db.postgres:
             db.execute("BEGIN IMMEDIATE")
-        name=lifecycle.organization(db,owner,lock=True,require_active=True)['plan']
-        plan=PLANS[name]
-        if orders>plan.max_orders or vehicles>plan.max_vehicles:
-            raise HTTPException(403,"Company plan order or vehicle limit exceeded")
-        # Resolve the UTC month after acquiring the tenant lock.
-        month=period()
-        optimizations,evaluations=_usage(db,owner,month)
-        if optimizations+evaluations>=plan.monthly_attempts:
-            raise HTTPException(429,"Company monthly compute allowance exhausted")
-        db.execute("""INSERT INTO monthly_compute_usage(organization_id,period,optimization_attempts,evaluation_attempts)
-                      VALUES (?,?,?,?) ON CONFLICT(organization_id,period) DO UPDATE SET
-                      optimization_attempts=monthly_compute_usage.optimization_attempts+excluded.optimization_attempts,
-                      evaluation_attempts=monthly_compute_usage.evaluation_attempts+excluded.evaluation_attempts""",
-                   (owner,month,int(kind=="optimization"),int(kind=="evaluation")))
+        charge(db,owner,orders,vehicles,kind)
+
+
+def charge(db, owner, orders, vehicles, kind):
+    """Count one attempt inside the caller's write transaction.
+
+    Used by reserve() and by the durable job journal, which must commit the
+    charge, idempotency key and admission decision atomically (Sprint 22A).
+    Raises before writing anything when a plan limit or the allowance is hit.
+    """
+    if kind not in ("optimization","evaluation"):
+        raise ValueError("Unknown compute kind")
+    if owner is None:
+        return
+    name=lifecycle.organization(db,owner,lock=True,require_active=True)['plan']
+    plan=PLANS[name]
+    if orders>plan.max_orders or vehicles>plan.max_vehicles:
+        raise HTTPException(403,"Company plan order or vehicle limit exceeded")
+    # Resolve the UTC month after acquiring the tenant lock.
+    month=period()
+    optimizations,evaluations=_usage(db,owner,month)
+    if optimizations+evaluations>=plan.monthly_attempts:
+        raise HTTPException(429,"Company monthly compute allowance exhausted")
+    db.execute("""INSERT INTO monthly_compute_usage(organization_id,period,optimization_attempts,evaluation_attempts)
+                  VALUES (?,?,?,?) ON CONFLICT(organization_id,period) DO UPDATE SET
+                  optimization_attempts=monthly_compute_usage.optimization_attempts+excluded.optimization_attempts,
+                  evaluation_attempts=monthly_compute_usage.evaluation_attempts+excluded.evaluation_attempts""",
+               (owner,month,int(kind=="optimization"),int(kind=="evaluation")))
 
 
 def set_plan(owner, name, operator_label='legacy-cli'):

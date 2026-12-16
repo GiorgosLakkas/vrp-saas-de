@@ -38,6 +38,7 @@ TENANT_TABLES = (
     ("drivers", "organization_id=?"),
     ("dispatches", "organization_id=?"),
     ("optimization_jobs", "organization_id=?"),
+    ("optimization_job_requests", "organization_id=?"),
     ("optimization_runs", "organization_id=?"),
     ("planning_scenarios", "organization_id=?"),
     ("delivery_order_followups", "organization_id=?"),

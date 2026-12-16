@@ -93,11 +93,28 @@ def main(base='http://localhost:8000', *, test_tls=False):
         assert "Last calculation error: quota" in page.locator("#supportReport").input_value()
         assert "=1+1" not in page.locator("#supportReport").input_value()
         page.locator("#closeHelp").click()
+        # Sprint 22A: the first submission reaches the server but its response
+        # is lost. The dashboard must retry with the same Idempotency-Key and
+        # receive the original job rather than queuing a second one.
+        submissions = []
+        def lose_first_response(route):
+            if route.request.method != "POST":
+                return route.continue_()
+            submissions.append(route.request.headers.get("idempotency-key"))
+            if len(submissions) == 1:
+                route.fetch()
+                return route.abort("connectionreset")
+            return route.continue_()
+        page.route("**/api/v1/optimization-jobs", lose_first_response)
         with page.expect_response(lambda r: r.url.endswith("/api/v1/optimization-jobs") and r.request.method == "POST", timeout=30000) as submitted:
             page.locator("#optimize").click()
         assert submitted.value.status == 202
+        assert submitted.value.headers.get("idempotent-replayed") == "true"
+        assert len(submissions) == 2 and submissions[0] and submissions[0] == submissions[1]
+        page.unroute("**/api/v1/optimization-jobs", lose_first_response)
         expect(page.locator("#jobState")).to_have_text("Completed", timeout=90000)
         expect(page.locator("#cancelJob")).to_be_disabled()
+        assert len(page.request.get(base + "/api/v1/optimization-jobs").json()) == 1
         with page.expect_download() as export:
             page.locator("#exportManifests").click()
         assert export.value.suggested_filename == "driver-manifests.csv"

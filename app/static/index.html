@@ -628,12 +628,32 @@ window.fetch=async function(resource,options){
  if(response.status===401&&workspace.authenticated&&typeof resource==='string'&&resource.startsWith('/api/v1/'))location.replace('/login');
  return response;
 };
+// BEGIN pure job submission retry (also exercised by Node regression tests)
+// One Idempotency-Key per optimization intent: one Optimize click with its
+// frozen input snapshot. The key lives only in this call, never in storage.
+// Only an uncertain outcome (network failure, gateway 502/504) is retried,
+// always with the same key and body, so the server returns the original job
+// instead of queuing or charging a second one. A slow response is awaited,
+// never resubmitted; definite answers (4xx, 503 queue full) are not retried.
+function newRequestKey(){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')}
+async function submitJobOnce(fetchFn,url,input,key,sleep,attempts=4){
+ const body=JSON.stringify(input);
+ for(let attempt=1;;attempt++){
+  let response;
+  try{response=await fetchFn(url,{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':key},body})}
+  catch(error){if(!(error instanceof TypeError)||attempt>=attempts)throw error;await sleep(1000*2**(attempt-1));continue}
+  if((response.status===502||response.status===504)&&attempt<attempts){await sleep(1000*2**(attempt-1));continue}
+  return response;
+ }
+}
+// END pure job submission retry
 async function optimizeScenario(input){
  lastQueueMs=null;
  const options={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)};
  if(!workspace.async_jobs){const response=await fetch('/api/v1/optimize',options),body=await safeResponse(response);return body}
  jobLabel='';renderJob();
- const response=await fetch('/api/v1/optimization-jobs',options),body=await safeResponse(response);
+ // A new key per Optimize click; retries of that click reuse it (Sprint 22A).
+ const response=await submitJobOnce(fetch,'/api/v1/optimization-jobs',input,newRequestKey(),ms=>new Promise(resolve=>setTimeout(resolve,ms))),body=await safeResponse(response);
  activeJob=body.id;jobLabel=body.status;renderJob();
  const url='/api/v1/optimization-jobs/'+encodeURIComponent(activeJob);
  try{

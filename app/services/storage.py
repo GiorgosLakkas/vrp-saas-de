@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "routepilot.db"
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 MIGRATION_LOCK = 11601101
 RUN_HISTORY_LOCK = 11601102
 
@@ -492,6 +492,28 @@ def _migrate(db):
                   AND o.organization_id=a.organization_id)
         """)
         db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (19,))
+    if 20 not in versions:
+        # Sprint 22A: tenant-scoped optimization-job idempotency keys. scope is
+        # the organization ID, or '' for trusted unowned local mode, so the
+        # UNIQUE constraint also applies where organization_id is NULL. job_id
+        # deliberately has no foreign key: a key must outlive a pruned job so a
+        # late retry can never create a second job. job_id is NULL only when
+        # the attempt was charged but queue admission was rejected.
+        db.execute("""
+            CREATE TABLE optimization_job_requests (
+                scope TEXT NOT NULL,
+                request_key TEXT NOT NULL,
+                organization_id TEXT REFERENCES organizations(id),
+                request_hash TEXT NOT NULL,
+                job_id TEXT,
+                created_at TEXT NOT NULL,
+                expires_at BIGINT NOT NULL,
+                PRIMARY KEY(scope,request_key),
+                CHECK((organization_id IS NULL AND scope='') OR scope=organization_id)
+            )
+        """)
+        db.execute("CREATE INDEX job_requests_expiry_idx ON optimization_job_requests(expires_at)")
+        db.execute("INSERT INTO routepilot_schema_migrations(version) VALUES (?)", (20,))
     db.raw.commit()
 
 
