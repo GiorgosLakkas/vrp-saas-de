@@ -670,7 +670,8 @@ Keep this separation strict:
   cleared; results remain in job records (32 terminal jobs per scope).
   Global queue holds up to 8 waiting jobs and one active asynchronous job;
   production retains 3 outstanding jobs per company. No idempotency key
-  for repeated submissions. Sync optimization still uses its own path.
+  for repeated submissions (added in Sprint 22A, docs/SPRINT22A.md). Sync
+  optimization still uses its own path.
 - GET /api/v1/optimization-jobs lists tenant-owned statuses without result
   bodies; GET by ID returns the result. Dashboard Jobs/Berechnungen shows
   status and allows refresh/cancel after reload. History remains the route

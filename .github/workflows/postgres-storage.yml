@@ -41,4 +41,4 @@ jobs:
           /usr/lib/postgresql/16/bin/pg_dump --version
           /usr/lib/postgresql/16/bin/pg_restore --version
       - name: Validate SQLite and PostgreSQL contracts
-        run: python -m pytest -v tests/test_storage_backends.py tests/test_postgres_restore.py
+        run: python -m pytest -v tests/test_storage_backends.py tests/test_postgres_restore.py tests/test_job_idempotency.py

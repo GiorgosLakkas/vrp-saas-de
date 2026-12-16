@@ -40,12 +40,18 @@ class DurableJobManager:
             logger.error("Durable job storage unavailable")
             raise HTTPException(503,"Durable job storage unavailable") from None
 
-    async def submit(self, owner, payload):
+    async def submit(self, owner, payload, **request):
+        return (await self.submit_request(owner,payload,**request))[0]
+
+    async def submit_request(self, owner, payload, *, request_key=None, request_hash=None, usage=None):
+        """Returns (snapshot, replayed); see Journal.submit_request."""
         async with self.lock:
             if self.closed or not self.healthy:
                 raise HTTPException(503,"Durable job supervisor unavailable")
-            result = await self._storage(self.journal.submit,owner,payload,self.max_per_organization)
-            self.wake.set()
+            result = await self._storage(self.journal.submit_request,owner,payload,self.max_per_organization,
+                                         request_key=request_key,request_hash=request_hash,usage=usage)
+            if not result[1]:
+                self.wake.set()
             return result
 
     async def get(self, job_id, owner):

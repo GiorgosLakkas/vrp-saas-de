@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -10,6 +11,8 @@ from typing import Awaitable, Callable
 from uuid import uuid4
 
 from fastapi import HTTPException
+
+from app.services import job_idempotency as keys
 
 logger = logging.getLogger(__name__)
 TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -58,6 +61,49 @@ class JobManager:
         self.pending = OrderedDict()
         self.active = set()
         self.closed = False
+        # Development-only, in-process idempotency records (Sprint 22A):
+        # (scope, key) -> [request_hash, job_id or None, expires_monotonic].
+        # Lost at restart; durable mode is required for restart semantics.
+        self.requests: OrderedDict[tuple, list] = OrderedDict()
+        self.request_lock = asyncio.Lock()
+        self.max_requests = 1024
+
+    async def submit_request(self, execute, persist, *, organization_id=None, request_key=None,
+                             request_hash=None, charge=None):
+        """Returns (snapshot, replayed). charge is an awaitable factory.
+
+        Serialized by an event-loop lock so the lookup, charge and admission
+        of one key never interleave. A rejected admission keeps the charged
+        key so a retry with the same key is not charged again.
+        """
+        if request_key is None:
+            if charge is not None:
+                await charge()
+            return self.submit(execute, persist, organization_id=organization_id).snapshot(), False
+        async with self.request_lock:
+            clock = time.monotonic()
+            for name in [k for k, v in self.requests.items() if v[2] <= clock]:
+                self.requests.pop(name)
+            name = (keys.scope(organization_id), request_key)
+            known = self.requests.get(name)
+            if known is not None:
+                if known[0] != request_hash:
+                    raise HTTPException(409, keys.CONFLICT)
+                if known[1] is not None:
+                    job = self.jobs.get(known[1])
+                    if job is None or job.organization_id != organization_id:
+                        raise HTTPException(410, keys.EXPIRED)
+                    return job.snapshot(), True
+            else:
+                if charge is not None:
+                    await charge()
+                known = [request_hash, None, clock + keys.RETENTION_SECONDS]
+                self.requests[name] = known
+                while len(self.requests) > self.max_requests:
+                    self.requests.popitem(last=False)
+            job = self.submit(execute, persist, organization_id=organization_id)
+            known[1] = job.id
+            return job.snapshot(), False
 
     def submit(self, execute: Callable[[], Awaitable[dict]],
                persist: Callable[[dict], Awaitable[None]], *, organization_id=None) -> Job:
